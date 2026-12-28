@@ -148,7 +148,7 @@ function notePage() {
   $('app').innerHTML = `<div class="seg" role="group" aria-label="Discipline">${Object.keys(DISC).map(k => `<button data-a="disc" data-k="${k}" aria-pressed="${n.d === k}">${DISC[k].split(' /')[0]}</button>`).join('')}</div>
   <label class="f">Subject<input id="nt" maxlength="120" value="${esc(n.title)}"></label>
   <label class="f">Note<textarea id="nx" placeholder="Tap here, then the microphone on your keyboard, and talk">${esc(n.text)}</textarea></label>
-  <button class="b p w" data-a="shoot">Add photos or video</button>${thumbs(m)}
+  <div class="row"><button class="b p g" data-a="snap">Take photo</button><button class="b g" data-a="shoot">From camera roll</button></div><p class="m" style="margin:8px 0 0"><b>Video:</b> record it in your phone's Camera app, then add it here from the camera roll.</p>${thumbs(m)}
   <label class="f">Room or location<input id="nr" maxlength="80" value="${esc(n.room)}"></label>
   <label class="ck"><input type="checkbox" id="na" ${n.act ? 'checked' : ''}>Someone needs to act on this</label><div id="whob" ${n.act ? '' : 'hidden'}><label class="f">Who<input id="nw" maxlength="80" value="${esc(n.who)}" placeholder="For example, electrical contractor"></label></div>
   <p class="m" style="margin-top:12px">${P ? 'Pinned on ' + esc(P.name) + (n.pin.dir == null ? '.' : ', with the direction you were facing.') : 'Not on the plan.'}</p>${V.plans.length ? `<button class="b" data-a="place">${P ? 'Move pin' : 'Place on plan'}</button> ` : ''}<button class="b red" data-a="delnote">Delete note</button>`; fill();
@@ -305,14 +305,14 @@ async function taken(f, kind) {
     }
   } catch (e) { } return 0;
 }
-async function addMedia(n, files) {
-  const v = V; let ok = 0;
+async function addMedia(n, files, snapped) {
+  const v = V; let ok = 0, fresh = false;
   for (const f of files) {
     say(`Saving ${ok + 1} of ${files.length}…`, 60000);
     const id = 'm' + uid(), kind = /^video/.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name) ? 'video' : 'photo';
     const m = { id, visit: v.id, note: n ? n.id : '', kind, name: f.name, type: f.type || (kind === 'video' ? 'video/quicktime' : 'image/jpeg'), size: f.size, at: await taken(f, kind) || f.lastModified || Date.now(), off: 0, uri: '', done: '' };
-    // Added in bulk, or taken more than two minutes before it was added: it came from the camera roll. If unsure, treat it as not saved.
-    m.roll = !n || Date.now() - m.at > 12e4;
+    // Taken with "Take photo": not in the camera roll. A picture under two minutes old might not be either, so it gets offered.
+    const age = Date.now() - m.at; m.roll = !snapped && (kind === 'video' || age > 12e4); if (kind === 'video' && age < 12e4) fresh = true;
     try {
       // The original is saved first and read back, so a thumbnail problem can never lose it.
       await tx(['blobs', 'media'], 'readwrite', t => { t.objectStore('blobs').put(f, id); t.objectStore('media').put(m); });
@@ -321,7 +321,8 @@ async function addMedia(n, files) {
     M.push(m); if (n) n.media.push(id); ok++; await save(true);
     try { const src = kind === 'video' ? await frame(f) : await image(f); if (src) { const big = shrink(src, 1400); await put('blobs', await jpeg(big, .8), id + ':v'); await put('blobs', await jpeg(shrink(big, 300), .75), id + ':t'); m.w = big.width; m.h = big.height; await put('media', m); } } catch (e) { }
   }
-  if (ok) say(plural(ok, 'file') + ' saved on this phone'); if (!n) { if (V === v) { matched = null; go({ v: 'sort' }); } } else if (view.v === 'note' && note === n) { stash(); draw(); }
+  if (ok && !fresh) say(plural(ok, 'file') + ' saved on this phone'); if (!n) { if (V === v) { matched = null; go({ v: 'sort' }); } } else if (view.v === 'note' && note === n) { stash(); draw(); }
+  if (ok && fresh) say('Saved. If you recorded that video from this app instead of the Camera app, its quality is low and it is not in your camera roll.', 9000);
 }
 async function delMedia(ids) { await tx(['blobs', 'media'], 'readwrite', t => ids.forEach(i => { t.objectStore('media').delete(i);['', ':v', ':t'].forEach(s => t.objectStore('blobs').delete(i + s)); })); M = M.filter(m => !ids.includes(m.id)); }
 async function wipe(v) { await delMedia((await mediaOf(v.id)).map(m => m.id)); await tx(['blobs', 'visits'], 'readwrite', t => { v.plans.forEach(p => t.objectStore('blobs').delete(p.id)); t.objectStore('visits').delete(v.id); }); }
@@ -429,6 +430,8 @@ const acts = {
   topic(d) { const n = live().find(x => x.d === d.d && x.topic === d.t); if (n) { note = n; go({ v: 'note' }); } else { delete V.na[d.d + d.t]; newNote(d.d, { topic: d.t, title: d.t.split(':')[0] }); } },
   async notedone() { stash(); if (note.topic && !note.text.trim() && !note.media.length && note.title === note.topic.split(':')[0]) note.title = ''; const to = view.from !== 'notes' && note.pin ? 'plan' : 'notes'; if (note.pin) { if (planAt !== note.pin.plan) cam = null; planAt = note.pin.plan; } tidy(); await save(true); note = null; go({ v: to }); },
   disc(d) { stash(); note.d = d.k; if (!V.scope.includes(d.k)) V.scope.push(d.k); save(); document.querySelectorAll('[data-a=disc]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === d.k)); },
+  // The capture setting opens the camera for stills only, so no video can be recorded this way.
+  snap() { stash(); save(true); const p = $('snap'); p.value = ''; p.click(); },
   shoot() { stash(); save(true); const p = $('pick'); p.accept = 'image/*,video/*'; p.value = ''; p.click(); },
   place() { stash(); save(); placing = note; spotMode = false; if (note.pin) planAt = note.pin.plan; go({ v: 'plan' }); },
   async delnote() { if (!confirm('Delete this note and its photos from this phone? Files already in Drive stay there.')) return; await delMedia(note.media); V.notes = V.notes.filter(n => n !== note); note = null; await save(true); go({ v: 'notes' }); },
@@ -482,7 +485,8 @@ document.addEventListener('input', e => { const i = e.target; if (i.id === 'pj')
 document.addEventListener('change', async e => {
   const i = e.target;
   try {
-    if (i.id === 'pick' && i.files.length) await addMedia(view.v === 'note' ? note : null, [...i.files]);
+    if (i.id === 'snap' && i.files.length) await addMedia(note, [...i.files], true);
+    else if (i.id === 'pick' && i.files.length) await addMedia(view.v === 'note' ? note : null, [...i.files]);
     else if (i.id === 'pickplan' && i.files.length) await addPlans([...i.files]);
     else if (i.id === 'fin') { V.final = i.checked; save(); }
     else if (i.dataset.na) { if (i.checked) V.na[i.dataset.na] = true; else delete V.na[i.dataset.na]; save(); }
