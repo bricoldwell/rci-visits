@@ -77,13 +77,13 @@ const waiting = L => L.filter(m => !m.done), loose = () => M.filter(m => !m.note
 const gaps = () => V.scope.filter(d => !by(d).length && !V.empty[d]);
 function draw() {
   const T = view.v, inVisit = V && ['plan', 'notes', 'check', 'finish'].includes(T);
-  const title = { home: 'Site Visits', signin: 'Site Visits', make: 'New site visit', people: 'People', sort: 'Unsorted photos', note: note ? 'Note ' + note.n : '', edit: 'Visit details' }[T] || (V ? V.project.name : '');
-  const back = T === 'note' ? 'notedone' : T === 'edit' ? 'visit' : T === 'sort' ? 'sorted' : T !== 'home' && T !== 'signin' ? 'home' : '';
+  const title = { home: 'Site Visits', signin: 'Site Visits', make: 'New site visit', people: 'People', sort: 'Unsorted photos', roll: 'Save to camera roll', note: note ? 'Note ' + note.n : '', edit: 'Visit details' }[T] || (V ? V.project.name : '');
+  const back = T === 'note' ? 'notedone' : T === 'edit' ? 'visit' : T === 'sort' || T === 'roll' ? 'sorted' : T !== 'home' && T !== 'signin' ? 'home' : '';
   $('top').innerHTML = `<div class="r">${back ? `<button data-a="${back}">${T === 'note' ? 'Done' : 'Back'}</button>` : '<img src="img/symbol-rev.png" alt="">'}<b>${esc(title)}</b>${inVisit ? '<button data-a="edit">Details</button>' : ''}</div>`;
   $('tabs').hidden = !inVisit;
   if (inVisit) $('tabs').innerHTML = [['plan', 'Plan'], ['notes', 'Notes' + (live().length ? ' ' + live().length : '')], ['check', 'Checklist'], ['finish', 'Finish']].map(([k, t]) => `<button role="tab" aria-selected="${k === T}" data-a="tab" data-k="${k}">${t}</button>`).join('');
   $('app').className = T === 'plan' && V.plans.length ? 'plan' : '';
-  ({ home: homePage, signin: signinPage, make: makePage, edit: makePage, plan: planPage, notes: notesPage, check: checkPage, finish: finishPage, note: notePage, people: peoplePage, sort: sortPage })[T]();
+  ({ home: homePage, signin: signinPage, make: makePage, edit: makePage, plan: planPage, notes: notesPage, check: checkPage, finish: finishPage, note: notePage, people: peoplePage, sort: sortPage, roll: rollPage })[T]();
 }
 async function homePage() {
   const L = (await all('visits')).sort((a, b) => b.created - a.created), X = await all('media');
@@ -121,7 +121,7 @@ const thumbs = L => `<div class="ph">${L.map(m => `<button data-a="media" data-i
 function fill() { document.querySelectorAll('img[data-src]').forEach(async i => { const k = i.dataset.src; i.removeAttribute('data-src'); const u = await url(k).catch(() => ''); if (u) i.src = u; else i.remove(); }); }
 function notesPage() {
   const L = live();
-  $('app').innerHTML = `<button class="b p w" data-a="new">New note</button><p class="m" style="margin-top:10px">Or tap your spot on the Plan to pin one there.</p><button class="b w" data-a="many">Add photos from the camera roll</button>${loose().length ? `<div class="box warn" style="margin-top:12px"><p><b>${plural(loose().length, 'unsorted photo')}.</b> They upload, but aren't in the report until you put them on a note.</p><button class="b p" data-a="sorting">Sort them</button></div>` : ''}${Object.keys(DISC).map(d => { const N = L.filter(n => n.d === d); return N.length ? `<h2>${DISC[d]}</h2>` + N.map(row).join('') : ''; }).join('')}`;
+  $('app').innerHTML = `<button class="b p w" data-a="new">New note</button><p class="m" style="margin-top:10px">Or tap your spot on the Plan to pin one there.</p><button class="b w" data-a="many">Add photos from the camera roll</button>${M.length ? '<button class="k" data-a="roll">Save copies to the camera roll</button>' : ''}${loose().length ? `<div class="box warn" style="margin-top:12px"><p><b>${plural(loose().length, 'unsorted photo')}.</b> They upload, but aren't in the report until you put them on a note.</p><button class="b p" data-a="sorting">Sort them</button></div>` : ''}${Object.keys(DISC).map(d => { const N = L.filter(n => n.d === d); return N.length ? `<h2>${DISC[d]}</h2>` + N.map(row).join('') : ''; }).join('')}`;
 }
 const count = L => { const v = L.filter(m => m.kind === 'video').length; return [L.length - v ? plural(L.length - v, 'photo') : '', v ? plural(v, 'video') : ''].filter(Boolean).join(', '); };
 const row = n => `<button class="it" data-a="note" data-id="${n.id}"><span class="n ${n.pin ? '' : 'no'}">${n.n}</span><span class="t"><b>${esc(n.title || n.text.slice(0, 90) || 'Photos only')}</b><small>${[n.room, count(n.media.map(i => M.find(m => m.id === i)).filter(Boolean)), n.pin ? '' : 'Not on the plan'].filter(Boolean).map(esc).join(' · ')}</small>${n.act ? `<span class="tag">Action${n.who ? ': ' + esc(n.who) : ''}</span>` : ''}</span></button>`;
@@ -132,6 +132,16 @@ function sortPage() {
   <div class="ph pickable">${L.map(m => `<button data-a="pickph" data-id="${m.id}" aria-pressed="${sel.has(m.id)}" aria-label="${m.kind === 'video' ? 'Video' : 'Photo'}, ${stamp(m.at)}"><img alt="" data-src="${m.id}:t"><i>${m.kind === 'video' ? 'Video ' : ''}${stamp(m.at)}</i></button>`).join('')}</div>
   <div id="sbar"><button class="b p" data-a="tonote" ${k && V.notes.length ? '' : 'disabled'}>Put on a note</button><button class="b p" data-a="topin" ${k ? '' : 'disabled'}>New note</button><button class="b red" data-a="delph" ${k ? '' : 'disabled'}>Delete</button></div>` : '<p>Every photo is on a note.</p>'}<button class="k" data-a="many">Add more from the camera roll</button>`; fill();
 }
+// Apple only lets a web app reach the camera roll through the share menu. Files are fetched before the tap, because the menu must open straight away.
+const BATCH = 20, toCopy = () => M.filter(m => !m.roll); let rollFiles = null;
+async function rollPage() {
+  const L = M.slice().sort((a, b) => a.at - b.at), ok = navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] }); rollFiles = null;
+  $('app').innerHTML = !ok ? '<p>This device cannot save to a camera roll from here. Use the phone.</p>' : `<div class="box"><p>Tap Save, then choose <b>Save Images</b> in the menu that opens.</p></div><p class="m">Ticked ones look like they were taken in this app. Saving one that is already in your camera roll makes a second copy.</p>
+  <div class="ph pickable">${L.map(m => `<button data-a="pickroll" data-id="${m.id}" aria-pressed="${sel.has(m.id)}" aria-label="${m.kind === 'video' ? 'Video' : 'Photo'}, ${stamp(m.at)}"><img alt="" data-src="${m.id}:t"><i>${m.saved ? 'Saved' : (m.kind === 'video' ? 'Video ' : '') + stamp(m.at)}</i></button>`).join('')}</div><div id="sbar"><button class="b p" data-a="saveroll" disabled>Getting ready…</button></div>`; fill();
+  if (!ok) return; const got = {}; for (const m of L) { const b = await get('blobs', m.id); if (b) got[m.id] = new File([b], fileName(m), { type: m.type }); }
+  if (view.v === 'roll') { rollFiles = got; rollBar(); }
+}
+function rollBar() { const b = document.querySelector('[data-a=saveroll]'); if (!b || !rollFiles) return; const k = sel.size; b.disabled = !k; b.textContent = !k ? 'Tick some photos' : k > BATCH ? `Save the first ${BATCH} of ${k}` : `Save ${k}`; }
 async function attach(ids, n) { for (const id of ids) { const m = M.find(x => x.id === id); m.note = n ? n.id : ''; if (n && !n.media.includes(id)) n.media.push(id); await put('media', m); } await save(true); }
 function notePage() {
   const n = note, P = n.pin && V.plans.find(p => p.id === n.pin.plan), m = n.media.map(id => M.find(x => x.id === id)).filter(Boolean);
@@ -154,7 +164,7 @@ async function finishPage() {
   <label class="f">Summary (optional, shown first in the report)<textarea id="sm" style="min-height:110px">${esc(V.summary)}</textarea></label>
   <h2>Report</h2><button class="b w" data-a="report" ${g || !live().length ? 'disabled' : ''}>Preview the report</button>${g ? '<p class="m" style="margin-top:8px">Answer the questions above first.</p>' : live().length ? '' : '<p class="m" style="margin-top:8px">Add a note first.</p>'}
   <label class="ck" style="margin-top:8px"><input type="checkbox" id="fin" ${V.final ? 'checked' : ''} ${g || !live().length ? 'disabled' : ''}>Report is ready: save the PDF to Drive</label>
-  <h2>Upload to Drive</h2><div id="upb">${upHtml(w.length, size)}</div>`;
+  ${toCopy().length ? `<div class="box"><p><b>${count(toCopy())}</b> may not be in your camera roll.</p><button class="b" data-a="roll">Save copies</button></div>` : ''}<h2>Upload to Drive</h2><div id="upb">${upHtml(w.length, size)}</div>`;
 }
 function upHtml(n, size) {
   if (up) return `<p id="upt"></p><div class="bar"><span id="upf"></span></div><p class="m">Keep this screen open. If it stops, it carries on from the same place.</p><button class="b" data-a="stop">Pause</button>`;
@@ -301,6 +311,8 @@ async function addMedia(n, files) {
     say(`Saving ${ok + 1} of ${files.length}…`, 60000);
     const id = 'm' + uid(), kind = /^video/.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name) ? 'video' : 'photo';
     const m = { id, visit: v.id, note: n ? n.id : '', kind, name: f.name, type: f.type || (kind === 'video' ? 'video/quicktime' : 'image/jpeg'), size: f.size, at: await taken(f, kind) || f.lastModified || Date.now(), off: 0, uri: '', done: '' };
+    // Added in bulk, or taken more than two minutes before it was added: it came from the camera roll. If unsure, treat it as not saved.
+    m.roll = !n || Date.now() - m.at > 12e4;
     try {
       // The original is saved first and read back, so a thumbnail problem can never lose it.
       await tx(['blobs', 'media'], 'readwrite', t => { t.objectStore('blobs').put(f, id); t.objectStore('media').put(m); });
@@ -423,6 +435,14 @@ const acts = {
   async media(d) { const m = M.find(x => x.id === d.id), u = await url(m.kind === 'video' ? m.id : m.id + ':v') || await url(m.id); $('full').innerHTML = `<div class="v one">${m.kind === 'video' ? `<video controls playsinline src="${u}"></video>` : `<img alt="" src="${u}">`}</div><div class="x"><button class="b" data-a="delmedia" data-id="${m.id}">Delete</button><button class="b" data-a="inout" data-id="${m.id}">${V.out[m.id] ? 'Put in report' : 'Leave out of report'}</button><button class="b p" data-a="close">Close</button></div>`; $('full').hidden = false; },
   async delmedia(d) { if (!confirm('Delete this from the note? If it was uploaded, the copy in Drive stays there.')) return; stash(); note.media = note.media.filter(i => i !== d.id); delete V.out[d.id]; await delMedia([d.id]); await save(true); $('full').hidden = true; draw(); },
   many() { const p = $('pick'); p.accept = 'image/*,video/*'; p.value = ''; p.click(); }, sorting() { sel.clear(); matched = null; go({ v: 'sort' }); }, sorted() { matched = null; go({ v: 'notes' }); },
+  roll() { sel = new Set(toCopy().map(m => m.id)); go({ v: 'roll' }); },
+  pickroll(d, b) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); b.setAttribute('aria-pressed', sel.has(d.id)); rollBar(); },
+  async saveroll() {
+    const ids = M.filter(m => sel.has(m.id) && rollFiles[m.id]).sort((a, b) => a.at - b.at).slice(0, BATCH).map(m => m.id), files = ids.map(i => rollFiles[i]);
+    try { await navigator.share({ files }); } catch (e) { if (e.name === 'AbortError') return say('Nothing was saved.'); throw new Error('The share menu did not open. Try fewer at a time.'); }
+    for (const id of ids) { const m = M.find(x => x.id === id); m.roll = m.saved = true; sel.delete(id); await put('media', m); }
+    draw(); say('Done. Check your camera roll to be sure.', 6000);
+  },
   pickph(d, b) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); b.setAttribute('aria-pressed', sel.has(d.id)); document.querySelectorAll('#sbar button').forEach(x => x.disabled = !sel.size || (x.dataset.a === 'tonote' && !V.notes.length)); },
   allph() { const L = loose(); sel = sel.size === L.length ? new Set() : new Set(L.map(m => m.id)); draw(); },
   tonote() { sheet(`<b>Put ${plural(sel.size, 'photo')} on</b>${V.notes.slice().sort((a, b) => a.n - b.n).map(n => `<button class="b" style="text-align:left" data-a="putnote" data-id="${n.id}">${n.n}. ${esc((n.title || n.text || DISC[n.d]).slice(0, 60))}</button>`).join('')}<button class="k" data-a="nosheet">Cancel</button>`); },
