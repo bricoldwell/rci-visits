@@ -1,0 +1,84 @@
+'use strict';
+// Builds the RCI-branded PDF on the phone, with no signal needed.
+const RCI = { forest: '#1a5b1c', leaf: '#4fbe37', ink: '#1b211b', mut: '#4d574d', line: '#c3cbc3', tint: '#eaf5e7', alt: '#f5f7f4', warn: '#7a4b00', wbg: '#fff3d6', address: '5599 S University Drive, Suite 204, Davie, FL 33328' };
+let kit;
+async function reportKit() {
+  if (kit) return kit;
+  if (!self.jspdf) await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'lib/jspdf.umd.min.js'; s.onload = ok; s.onerror = () => bad(new Error('The report tool did not load')); document.head.append(s); });
+  const data = async u => { const b = await (await fetch(u)).blob(); return new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); };
+  const [a, b, c, logo, sym] = await Promise.all(['lib/sans-400.ttf', 'lib/sans-600.ttf', 'lib/sans-700.ttf', 'img/logo.png', 'img/symbol.png'].map(data));
+  return kit = { fonts: [['normal', a], ['semi', b], ['bold', c]], logo, sym };
+}
+async function makeReport(v, media, rev) {
+  const K = await reportKit(), doc = new self.jspdf.jsPDF({ unit: 'pt', format: 'letter', compress: true }), L = 54, TOP = 78, BOT = 66;
+  K.fonts.forEach(([s, d]) => { doc.addFileToVFS(s + '.ttf', d.slice(d.indexOf(',') + 1)); doc.addFont(s + '.ttf', 'S', s); });
+  doc.setProperties({ title: `${TYPES[v.type]} - ${v.project.name}`, author: 'RCI Engineering, Inc.' });
+  let W = 612, H = 792, y = TOP;
+  // The font covers English and Spanish; anything it lacks (emoji, for example) is dropped rather than printed as a box.
+  const clean = s => String(s || '').replace(/\r/g, '').replace(/\u202f|\u00a0/g, ' ').replace(/[^\n\x20-\x7e\u00a1-\u00ff\u0131\u0152\u0153\u02c6\u02da\u02dc\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2039\u203a\u20ac\u2122\u2212]/g, '').trim();
+  const style = (size, w, color) => { doc.setFont('S', w || 'normal'); doc.setFontSize(size); doc.setTextColor(color || RCI.ink); };
+  const page = o => { doc.addPage('letter', o || 'p'); W = doc.internal.pageSize.getWidth(); H = doc.internal.pageSize.getHeight(); y = TOP; };
+  const room = h => { if (y + h > H - BOT) page(); };
+  const text = (s, size, w, color, x, wide, gap) => { style(size, w, color); const lh = size * 1.4; for (const l of doc.splitTextToSize(clean(s), wide || W - L - (x || L))) { room(lh); style(size, w, color); doc.text(l, x || L, y + size); y += lh; } y += gap || 0; };
+  const head = (s, need) => { room(need || 90); y += 8; text(s, 17, 'bold', RCI.forest, L, 0, 0); doc.setFillColor(RCI.leaf); doc.rect(L, y + 3, 48, 3, 'F'); y += 18; };
+  const badge = (n, x, cy, r) => { doc.setFillColor(RCI.forest); doc.setDrawColor('#ffffff'); doc.setLineWidth(1.2); doc.circle(x, cy, r, 'FD'); style(r * 1.15, 'bold', '#ffffff'); doc.text(String(n), x, cy + r * .4, { align: 'center' }); };
+  const out = v.out || {}, noteAt = {}, planAt = {};
+  const arrow = (x, cy, r, a) => { if (a == null) return; const c = Math.cos(a), s = Math.sin(a), b = r * .75, f = r * 2.15; doc.setFillColor(RCI.forest); doc.setDrawColor('#ffffff'); doc.setLineWidth(.8); doc.triangle(x + c * f, cy + s * f, x + c * r * .5 - s * b, cy + s * r * .5 + c * b, x + c * r * .5 + s * b, cy + s * r * .5 - c * b, 'FD'); };
+  const N = v.notes.filter(n => n.text.trim() || n.title.trim() || n.media.length).sort((a, b) => a.n - b.n), file = id => media.find(m => m.id === id);
+  const pic = async id => { const b = await get('blobs', id); return b ? new Uint8Array(await b.arrayBuffer()) : null; };
+
+  // Title
+  doc.addImage(K.logo, 'PNG', L, 48, 170, 92, 'logo', 'FAST'); y = 176;
+  text('SITE VISIT REPORT', 10, 'bold', RCI.forest, L, 0, 2); text(TYPES[v.type], 28, 'bold', RCI.forest, L, 0, 0); text(v.project.name, 15, 'normal', RCI.mut, L, 0, 6);
+  doc.setFillColor(RCI.leaf); doc.rect(L, y, 48, 3, 'F'); y += 20;
+  const facts = [['Visit date', nice(v.date)], ['Prepared by', v.by], ['Revision', String(rev)], ['Covers', v.scope.slice().sort((a, b) => 'MEPFO'.indexOf(a) - 'MEPFO'.indexOf(b)).map(d => DISC[d]).join(', ')]]; if (v.present) facts.push(['Present', v.present]);
+  facts.forEach(([k, t]) => { const y0 = y; style(10.5); const n = doc.splitTextToSize(clean(t), W - 2 * L - 100).length; room(n * 14.7 + 9); doc.setDrawColor(RCI.line); doc.setLineWidth(.6); doc.line(L, y, W - L, y); style(10.5, 'semi', RCI.mut); doc.text(k, L, y + 15); y += 4; text(t, 10.5, 'normal', RCI.ink, L + 100, 0, 5); });
+  doc.setDrawColor(RCI.line); doc.line(L, y, W - L, y); y += 16;
+  if (v.summary.trim()) { head('Summary'); text(v.summary, 11, 'normal', RCI.ink, L, 0, 8); }
+  const act = N.filter(n => n.act);
+  if (act.length) {
+    head('Action needed', 110); const cols = [L, L + 34, L + 330], hd = () => { doc.setFillColor(RCI.forest); doc.rect(L, y, W - 2 * L, 20, 'F'); style(10, 'semi', '#ffffff');['No.', 'Item', 'Who'].forEach((t, i) => doc.text(t, cols[i] + 5, y + 14)); y += 20; }; hd();
+    act.forEach((n, i) => { style(10); const a = doc.splitTextToSize(clean(n.title || n.text).slice(0, 220), 286), b = doc.splitTextToSize(clean(n.who) || 'To be assigned', W - L - cols[2] - 10), h = Math.max(a.length, b.length) * 13.5 + 9; if (y + h > H - BOT) { page(); hd(); } if (i % 2) { doc.setFillColor(RCI.alt); doc.rect(L, y, W - 2 * L, h, 'F'); } style(10, 'semi', RCI.forest); doc.text(String(n.n), cols[0] + 5, y + 14); style(10); doc.text(a, cols[1] + 5, y + 14, { lineHeightFactor: 1.35 }); doc.text(b, cols[2] + 5, y + 14, { lineHeightFactor: 1.35 }); y += h; doc.setDrawColor(RCI.line); doc.line(L, y, W - L, y); }); y += 14;
+  }
+
+  // Notes by discipline
+  for (const d of Object.keys(DISC).filter(k => v.scope.includes(k))) {
+    const D = N.filter(n => n.d === d); head(DISC[d], D.length ? 150 : 70);
+    if (!D.length) { text((v.empty[d] === 'none' ? 'Nothing to report.' : 'Not reviewed during this visit.'), 11, 'normal', RCI.ink, L, 0, 10); continue; }
+    for (const n of D) {
+      room(56); const x = L + 34; noteAt[n.n] = { page: doc.getCurrentPageInfo().pageNumber, y }; badge(n.n, L + 12, y + 11, 12);
+      const plan = n.pin && v.plans.find(p => p.id === n.pin.plan); if (n.title) text(n.title, 12.5, 'semi', RCI.ink, x, 0, 0); else y += 2;
+      const where = [n.room, plan ? 'Pin ' + n.n + ' on ' + plan.name : ''].filter(Boolean).join('  |  '); if (where) text(where, 9.5, 'normal', RCI.mut, x, 0, 2);
+      if (n.text.trim()) text(n.text, 11, 'normal', RCI.ink, x, 0, 3);
+      if (n.act) { style(9.5, 'semi'); const s = 'Action needed: ' + (clean(n.who) || 'to be assigned'), w = doc.getTextWidth(s) + 14; room(22); doc.setFillColor(RCI.wbg); doc.rect(x, y + 1, w, 17, 'F'); style(9.5, 'semi', RCI.warn); doc.text(s, x + 7, y + 13); y += 23; }
+      const P = n.media.filter(i => !out[i]).map(file).filter(m => m && m.w), wide = (W - L - x - 12) / 2, tall = 205;
+      for (let i = 0; i < P.length; i += 2) {
+        const two = P.slice(i, i + 2).map(m => { const k = Math.min(wide / m.w, tall / m.h); return { m, w: m.w * k, h: m.h * k }; }), h = Math.max(...two.map(t => t.h)); room(h + 22);
+        for (let j = 0; j < two.length; j++) { const t = two[j], b = await pic(t.m.id + ':v'), X = x + j * (wide + 12); if (b) doc.addImage(b, 'JPEG', X, y + 4, t.w, t.h, t.m.id, 'FAST'); if (t.m.kind === 'video') { doc.setFillColor(RCI.ink); doc.rect(X, y + 4 + t.h - 16, 88, 16, 'F'); style(9, 'semi', '#ffffff'); doc.text('Still from video', X + 6, y + 4 + t.h - 5); } }
+        y += h + 12;
+      }
+      const lost = n.media.filter(i => !out[i]).map(file).filter(m => m && !m.w).length; if (lost) text(plural(lost, 'more file') + ' on record with RCI.', 9.5, 'normal', RCI.mut, x, 0, 2);
+      y += 10;
+    }
+  }
+
+  // Plans with numbered pins
+  for (const p of v.plans) {
+    const Q = N.filter(n => n.pin && n.pin.plan === p.id); if (!Q.length) continue; page(p.w > p.h ? 'l' : 'p'); y = 62; text(p.name, 13, 'bold', RCI.forest, L, 0, 4);
+    const k = Math.min((W - 72) / p.w, (H - BOT - y) / p.h), X = (W - p.w * k) / 2, b = await pic(p.id); let img = b;
+    if (p.w > 3000) { const c = shrink(await image(new Blob([b], { type: 'image/jpeg' })), 3000); img = new Uint8Array(await (await jpeg(c, .8)).arrayBuffer()); c.width = 0; }
+    doc.addImage(img, 'JPEG', X, y, p.w * k, p.h * k, p.id, 'FAST'); Q.forEach(n => { const a = X + n.pin.x * p.w * k, c = y + n.pin.y * p.h * k; arrow(a, c, 9, n.pin.dir); badge(n.n, a, c, 9); planAt[n.n] = doc.getCurrentPageInfo().pageNumber; doc.link(a - 11, c - 11, 22, 22, { pageNumber: noteAt[n.n].page, magFactor: 'Fit' }); });
+  }
+
+  // Numbers are links: from the plan to the note and its photos, and back.
+  for (const k in planAt) { doc.setPage(noteAt[k].page); doc.link(L, noteAt[k].y - 1, 26, 26, { pageNumber: planAt[k], magFactor: 'Fit' }); }
+
+  // Running header and footer
+  const T = doc.getNumberOfPages();
+  for (let i = 1; i <= T; i++) {
+    doc.setPage(i); const w = doc.internal.pageSize.getWidth(), h = doc.internal.pageSize.getHeight(); style(9, 'normal', RCI.mut);
+    if (i > 1) { doc.addImage(K.sym, 'PNG', L, 24, 25, 25, 'sym', 'FAST'); doc.text(clean(`${TYPES[v.type]}  |  ${v.project.name}`), w - L, 40, { align: 'right' }); doc.setDrawColor(RCI.line); doc.setLineWidth(.6); doc.line(L, 55, w - L, 55); }
+    doc.setDrawColor(RCI.forest); doc.setLineWidth(1.5); doc.line(L, h - 48, w - L, h - 48); doc.text(`Rev ${rev}  |  ${v.date}  |  RCI Engineering, Inc.  |  rcieng.com`, L, h - 34); doc.text(`Page ${i} of ${T}`, w - L, h - 34, { align: 'right' }); if (i === 1) doc.text(RCI.address, L, h - 22);
+  }
+  return doc.output('blob');
+}
