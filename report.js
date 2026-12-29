@@ -21,8 +21,8 @@ async function makeReport(v, media, rev) {
   const room = h => { if (y + h > H - BOT) page(); };
   const text = (s, size, w, color, x, wide, gap) => { style(size, w, color); const lh = size * 1.4; for (const l of doc.splitTextToSize(clean(s), wide || W - L - (x || L))) { room(lh); style(size, w, color); doc.text(l, x || L, y + size); y += lh; } y += gap || 0; };
   const head = (s, need) => { room(need || 90); y += 8; text(s, 17, 'bold', RCI.forest, L, 0, 0); doc.setFillColor(RCI.leaf); doc.rect(L, y + 3, 48, 3, 'F'); y += 18; };
-  const badge = (n, x, cy, r) => { doc.setFillColor(RCI.forest); doc.setDrawColor('#ffffff'); doc.setLineWidth(1.2); doc.circle(x, cy, r, 'FD'); style(r * 1.15, 'bold', '#ffffff'); doc.text(String(n), x, cy + r * .4, { align: 'center' }); };
-  const out = v.out || {}, noteAt = {}, planAt = {};
+  const badge = (n, x, cy, r) => { doc.setFillColor(RCI.forest); doc.setDrawColor('#ffffff'); doc.setLineWidth(1.2); doc.circle(x, cy, r, 'FD'); const z = r * (String(n).length > 2 ? .85 : 1.12); style(z, 'bold', '#ffffff'); doc.text(String(n), x, cy + z * .35, { align: 'center' }); };
+  const out = v.out || {}, noteAt = {}, planAt = {}, photoAt = [];
   const arrow = (x, cy, r, a) => { if (a == null) return; const c = Math.cos(a), s = Math.sin(a), b = r * .75, f = r * 2.15; doc.setFillColor(RCI.forest); doc.setDrawColor('#ffffff'); doc.setLineWidth(.8); doc.triangle(x + c * f, cy + s * f, x + c * r * .5 - s * b, cy + s * r * .5 + c * b, x + c * r * .5 + s * b, cy + s * r * .5 - c * b, 'FD'); };
   const N = v.notes.filter(n => n.text.trim() || n.title.trim() || n.media.length).sort((a, b) => a.n - b.n), file = id => media.find(m => m.id === id);
   const pic = async id => { const b = await get('blobs', id); return b ? new Uint8Array(await b.arrayBuffer()) : null; };
@@ -47,14 +47,15 @@ async function makeReport(v, media, rev) {
     if (!D.length) { text((v.empty[d] === 'none' ? 'Nothing to report.' : 'Not reviewed during this visit.'), 11, 'normal', RCI.ink, L, 0, 10); continue; }
     for (const n of D) {
       room(56); const x = L + 34; noteAt[n.n] = { page: doc.getCurrentPageInfo().pageNumber, y }; badge(n.n, L + 12, y + 11, 12);
-      const plan = n.pin && v.plans.find(p => p.id === n.pin.plan); if (n.title) text(n.title, 12.5, 'semi', RCI.ink, x, 0, 0); else y += 2;
-      const where = [n.room, plan ? 'Pin ' + n.n + ' on ' + plan.name : ''].filter(Boolean).join('  |  '); if (where) text(where, 9.5, 'normal', RCI.mut, x, 0, 2);
+      const Q = pinsOf(n), on = [...new Set(Q.map(p => p.plan))].map(i => (v.plans.find(p => p.id === i) || {}).name).filter(Boolean).join(' and '); if (n.title) text(n.title, 12.5, 'semi', RCI.ink, x, 0, 0); else y += 2;
+      const where = [n.room, on ? (Q.length > 1 ? 'Pins ' : 'Pin ') + Q.map(p => p.label).join(', ') + ' on ' + on : ''].filter(Boolean).join('  |  '); if (where) text(where, 9.5, 'normal', RCI.mut, x, 0, 2);
       if (n.text.trim()) text(n.text, 11, 'normal', RCI.ink, x, 0, 3);
       if (n.act) { style(9.5, 'semi'); const s = 'Action needed: ' + (clean(n.who) || 'to be assigned'), w = doc.getTextWidth(s) + 14; room(22); doc.setFillColor(RCI.wbg); doc.rect(x, y + 1, w, 17, 'F'); style(9.5, 'semi', RCI.warn); doc.text(s, x + 7, y + 13); y += 23; }
       const P = n.media.filter(i => !out[i]).map(file).filter(m => m && m.w), wide = (W - L - x - 12) / 2, tall = 205;
       for (let i = 0; i < P.length; i += 2) {
         const two = P.slice(i, i + 2).map(m => { const k = Math.min(wide / m.w, tall / m.h); return { m, w: m.w * k, h: m.h * k }; }), h = Math.max(...two.map(t => t.h)); room(h + 22);
-        for (let j = 0; j < two.length; j++) { const t = two[j], b = await pic(t.m.id + ':v'), X = x + j * (wide + 12); if (b) doc.addImage(b, 'JPEG', X, y + 4, t.w, t.h, t.m.id, 'FAST'); if (t.m.kind === 'video') { doc.setFillColor(RCI.ink); doc.rect(X, y + 4 + t.h - 16, 88, 16, 'F'); style(9, 'semi', '#ffffff'); doc.text('Still from video', X + 6, y + 4 + t.h - 5); } }
+        for (let j = 0; j < two.length; j++) { const t = two[j], b = await pic(t.m.id + ':v'), X = x + j * (wide + 12); if (b) doc.addImage(b, 'JPEG', X, y + 4, t.w, t.h, t.m.id, 'FAST'); if (t.m.kind === 'video') { doc.setFillColor(RCI.ink); doc.rect(X, y + 4 + t.h - 16, 88, 16, 'F'); style(9, 'semi', '#ffffff'); doc.text('Still from video', X + 6, y + 4 + t.h - 5); }
+          const own = Q.length > 1 && pinFor(n, t.m.id); if (own) { badge(own.label, X + 13, y + 17, 10); photoAt.push({ label: own.label, page: doc.getCurrentPageInfo().pageNumber, x: X + 2, y: y + 6 }); } }
         y += h + 12;
       }
       const lost = n.media.filter(i => !out[i]).map(file).filter(m => m && !m.w).length; if (lost) text(plural(lost, 'more file') + ' on record with RCI.', 9.5, 'normal', RCI.mut, x, 0, 2);
@@ -64,14 +65,15 @@ async function makeReport(v, media, rev) {
 
   // Plans with numbered pins
   for (const p of v.plans) {
-    const Q = N.filter(n => n.pin && n.pin.plan === p.id); if (!Q.length) continue; page(p.w > p.h ? 'l' : 'p'); y = 62; text(p.name, 13, 'bold', RCI.forest, L, 0, 4);
+    const Q = N.flatMap(pinsOf).filter(q => q.plan === p.id); if (!Q.length) continue; page(p.w > p.h ? 'l' : 'p'); y = 62; text(p.name, 13, 'bold', RCI.forest, L, 0, 4);
     const k = Math.min((W - 72) / p.w, (H - BOT - y) / p.h), X = (W - p.w * k) / 2, b = await pic(p.id); let img = b;
     if (p.w > 3000) { const c = shrink(await image(new Blob([b], { type: 'image/jpeg' })), 3000); img = new Uint8Array(await (await jpeg(c, .8)).arrayBuffer()); c.width = 0; }
-    doc.addImage(img, 'JPEG', X, y, p.w * k, p.h * k, p.id, 'FAST'); Q.forEach(n => { const a = X + n.pin.x * p.w * k, c = y + n.pin.y * p.h * k; arrow(a, c, 9, n.pin.dir); badge(n.n, a, c, 9); planAt[n.n] = doc.getCurrentPageInfo().pageNumber; doc.link(a - 11, c - 11, 22, 22, { pageNumber: noteAt[n.n].page, magFactor: 'Fit' }); });
+    doc.addImage(img, 'JPEG', X, y, p.w * k, p.h * k, p.id, 'FAST'); Q.forEach(q => { const a = X + q.x * p.w * k, c = y + q.y * p.h * k, f = photoAt.find(t => t.label === q.label); arrow(a, c, 9, q.dir); badge(q.label, a, c, 9); planAt[q.label] = doc.getCurrentPageInfo().pageNumber; doc.link(a - 11, c - 11, 22, 22, { pageNumber: f ? f.page : noteAt[q.n.n].page, magFactor: 'Fit' }); });
   }
 
   // Numbers are links: from the plan to the note and its photos, and back.
-  for (const k in planAt) { doc.setPage(noteAt[k].page); doc.link(L, noteAt[k].y - 1, 26, 26, { pageNumber: planAt[k], magFactor: 'Fit' }); }
+  for (const n of N) { const q = pinsOf(n)[0]; if (q && planAt[q.label]) { doc.setPage(noteAt[n.n].page); doc.link(L, noteAt[n.n].y - 1, 26, 26, { pageNumber: planAt[q.label], magFactor: 'Fit' }); } }
+  for (const f of photoAt) if (planAt[f.label]) { doc.setPage(f.page); doc.link(f.x, f.y, 22, 22, { pageNumber: planAt[f.label], magFactor: 'Fit' }); }
 
   // Running header and footer
   const T = doc.getNumberOfPages();

@@ -35,7 +35,7 @@ const put = (s, v, k) => tx([s], 'readwrite', t => { t.objectStore(s).put(v, k);
 const mediaOf = id => tx(['media'], 'readonly', t => t.objectStore('media').index('visit').getAll(id));
 
 // ---------- State ----------
-let me = null, V = null, M = [], view = { v: 'home' }, note = null, planAt = null, spotMode = false, sel = new Set(), matched = null, placing = null, drop = null, cam = null, ready = false, update = null, mail = '', urls = {}, up = null, timer = 0;
+let me = null, V = null, M = [], view = { v: 'home' }, note = null, planAt = null, spotMode = false, sel = new Set(), matched = null, nextPin = null, placing = null, drop = null, cam = null, ready = false, update = null, mail = '', urls = {}, up = null, timer = 0;
 try { me = JSON.parse(localStorage.getItem('visits-me')); } catch (e) { }
 const setMe = v => { me = v; try { v ? localStorage.setItem('visits-me', JSON.stringify(v)) : localStorage.removeItem('visits-me'); } catch (e) { } };
 let msgT; function say(t, ms) { $('msg').textContent = t; clearTimeout(msgT); if (t) msgT = setTimeout(() => $('msg').textContent = '', ms || 4500); }
@@ -45,12 +45,12 @@ let lastSig = '';
 const sig = v => JSON.stringify({ ...v, changed: 0, synced: 0, folder: '', maps: 0, report: 0 });
 async function save(now) {
   clearTimeout(timer); const v = V; if (!v) return;
-  const go = async () => { const k = sig(v); if (k !== lastSig) { v.changed = Date.now(); lastSig = k; } try { await put('visits', v); } catch (e) { fail('This phone could not save that. Free up some storage, then try again.'); } };
+  const go = async () => { const k = sig(v); if (k !== lastSig) { v.changed = Date.now(); lastSig = k; pingSoon(); } try { await put('visits', v); } catch (e) { fail('This phone could not save that. Free up some storage, then try again.'); } };
   if (now) return go(); timer = setTimeout(go, 250);
 }
 addEventListener('pagehide', () => { if (V) save(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (V) save(true); } else if (up) up.wake(); });
-addEventListener('online', () => { if (up) up.wake(); if (view.v === 'home') draw(); });
+addEventListener('online', () => { if (up) up.wake(); else { pingSoon(); nudge(); } if (view.v === 'home') draw(); });
 addEventListener('offline', () => { if (view.v === 'home') draw(); });
 async function url(key) { if (!urls[key]) { const b = await get('blobs', key); if (!b) return ''; urls[key] = URL.createObjectURL(b); } return urls[key]; }
 function dropUrls() { Object.values(urls).forEach(u => URL.revokeObjectURL(u)); urls = {}; }
@@ -69,10 +69,33 @@ async function server(fn, a) {
   return r.data;
 }
 
+// ---------- Reminders ----------
+// Tells the script how far along each visit is, so it can email if nothing reaches Drive. Only counts are sent, never notes or photos.
+let told = {}, pingT = 0, pinged = 0; try { told = JSON.parse(localStorage.getItem('visits-told')) || {}; } catch (e) { }
+const inDrive = (v, L) => v.synced === v.changed && !L.some(m => !m.done);
+async function ping(gone) {
+  clearTimeout(pingT); if (!me || !navigator.onLine || !self.SITE_VISITS) return; pinged = Date.now();
+  try {
+    const X = await all('media');
+    for (const v of await all('visits')) {
+      if (!v.project.id) continue; const L = X.filter(m => m.visit === v.id), done = inDrive(v, L), key = done ? 'done' : [v.changed, L.length].join(); if (told[v.id] === key || (done && !told[v.id])) continue;
+      await server('seen', { visit: { id: v.id, date: v.date, type: v.type, project: v.project.id }, name: v.project.name, notes: v.notes.filter(full).length, files: L.filter(m => !m.done).length, at: v.changed, done }); told[v.id] = key;
+    }
+    if (gone && told[gone.id] && told[gone.id] !== 'done') await server('seen', { visit: { id: gone.id, date: gone.date, type: gone.type, project: gone.project.id }, done: true }); if (gone) delete told[gone.id];
+    try { localStorage.setItem('visits-told', JSON.stringify(told)); } catch (e) { }
+  } catch (e) { }
+}
+const pingSoon = () => { clearTimeout(pingT); pingT = setTimeout(ping, Math.max(4000, 18e4 - (Date.now() - pinged))); };
+
 // ---------- Screens ----------
-function go(v) { if (!me) v = { v: 'signin' }; say(''); dropUrls(); view = v; $('sheet').hidden = $('full').hidden = true; try { V ? localStorage.setItem('visits-at', JSON.stringify({ id: V.id, note: v.v === 'note' ? note.id : '', at: Date.now() })) : localStorage.removeItem('visits-at'); } catch (e) { } if (v.v !== 'plan') { placing = null; drop = null; } draw(); $('app').scrollTop = 0; }
+function go(v) { if (!me) v = { v: 'signin' }; say(''); dropUrls(); view = v; $('sheet').hidden = $('full').hidden = true; try { V ? localStorage.setItem('visits-at', JSON.stringify({ id: V.id, note: v.v === 'note' ? note.id : '', at: Date.now() })) : localStorage.removeItem('visits-at'); } catch (e) { } if (v.v !== 'plan') { placing = null; drop = null; } draw(); $('app').scrollTop = 0; resettle(); }
 const live = () => V.notes.filter(full).sort((a, b) => a.n - b.n), full = n => !!(n.text.trim() || n.title.trim() || n.media.length);
-const by = d => live().filter(n => n.d === d), onPlan = p => V.notes.filter(n => n.pin && n.pin.plan === p);
+const by = d => live().filter(n => n.d === d);
+// A note's main pin is n.pin. Photos can have pins of their own: n.extra holds them and n.on says which photo sits on which.
+function pinsOf(n) { const L = [...(n.pin ? [{ id: '', ...n.pin }] : []), ...(n.extra || [])]; return L.map((p, i) => ({ ...p, n, label: n.n + (L.length > 1 ? String.fromCharCode(65 + i % 26) : '') })); }
+const pinFor = (n, id) => pinsOf(n).find(p => p.id === ((n.on || {})[id] || '')), onPlan = plan => V.notes.flatMap(pinsOf).filter(p => p.plan === plan);
+function addPin(n, d, ids) { const id = 's' + uid(), { plan, x, y, dir } = d; (n.extra = n.extra || []).push({ id, plan, x, y, ...(dir == null ? {} : { dir }), ...(ids.length ? {} : { keep: true }) }); n.on = n.on || {}; ids.forEach(i => n.on[i] = id); clean(n); }
+function clean(n) { if (!n.extra) return; Object.keys(n.on || {}).forEach(i => { if (!n.media.includes(i)) delete n.on[i]; }); const used = Object.values(n.on || {}); n.extra = n.extra.filter(e => e.keep || used.includes(e.id)); if (!n.extra.length) { delete n.extra; delete n.on; } }
 const waiting = L => L.filter(m => !m.done), loose = () => M.filter(m => !m.note).sort((a, b) => a.at - b.at);
 const gaps = () => V.scope.filter(d => !by(d).length && !V.empty[d]);
 function draw() {
@@ -85,6 +108,7 @@ function draw() {
   $('app').className = T === 'plan' && V.plans.length ? 'plan' : '';
   ({ home: homePage, signin: signinPage, make: makePage, edit: makePage, plan: planPage, notes: notesPage, check: checkPage, finish: finishPage, note: notePage, people: peoplePage, sort: sortPage, roll: rollPage })[T]();
 }
+async function nudge() { const X = await all('media').catch(() => []), L = (await all('visits').catch(() => [])).filter(v => v.notes.some(full) && !inDrive(v, X.filter(m => m.visit === v.id))); if (L.length && !up && view.v !== 'note') say('You are back online. ' + (L.length > 1 ? L.length + ' visits are' : L[0].project.name + ' is') + ' not in Drive yet.', 9000); }
 async function homePage() {
   const L = (await all('visits')).sort((a, b) => b.created - a.created), X = await all('media');
   if (view.v !== 'home') return;
@@ -92,9 +116,10 @@ async function homePage() {
   $('app').innerHTML = `${update ? '<div class="box"><p><b>An update is ready.</b> Your visits stay as they are.</p><button class="b p" data-a="update">Update now</button></div>' : ''}
   <div class="box ${ready ? '' : 'warn'}"><p>${ready ? '<b>Ready to use without signal.</b>' : '<b>Getting ready for offline use.</b> Keep this open with a signal until this message changes.'}${navigator.onLine ? '' : ' You are offline now.'}</p></div>
   ${standalone() ? '' : '<div class="box warn"><p><b>Add this to your home screen first.</b> On iPhone, tap Share, then Add to Home Screen, and open it from the new icon. Visits made here in the browser stay in the browser.</p></div>'}
+  ${(w => w.length && navigator.onLine ? `<div class="box warn"><p><b>Not in Drive yet:</b> ${w.map(v => esc(v.project.name)).join(', ')}. If you are on Wi-Fi, upload now.</p><button class="b p" data-a="toupload" data-id="${w[0].id}">Go to upload</button></div>` : '')(L.filter(v => v.notes.some(full) && !inDrive(v, X.filter(m => m.visit === v.id))))}
   <button class="b p w" data-a="make">New site visit</button>
   <h2>Visits on this phone</h2>${L.map(v => `<button class="it" data-a="open" data-id="${v.id}"><span class="t"><b>${esc(v.project.name)}</b><small>${TYPES[v.type]}, ${nice(v.date)}</small>${line(v)}</span></button>`).join('') || '<p class="m">None yet.</p>'}
-  <h2>Account</h2><p class="m">${esc(me.email)}</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
+  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 5</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
 }
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || !/iPhone|iPad|Android/.test(navigator.userAgent);
 function signinPage() {
@@ -117,14 +142,14 @@ function findProject(q) {
   if (q.trim().length < 3) return;
   findT = setTimeout(async () => { $('found').innerHTML = foundHtml([], 'Looking in Drive…'); try { const L = await server('projects', { q }); if (n === findN && $('found')) $('found').innerHTML = foundHtml(L, 'No project folder matches.'); } catch (e) { if (n === findN && $('found')) $('found').innerHTML = foundHtml([], esc(e.message)); } }, 450);
 }
-const thumbs = L => `<div class="ph">${L.map(m => `<button data-a="media" data-id="${m.id}" aria-label="${m.kind === 'video' ? 'Video' : 'Photo'}"><img alt="" data-src="${m.id}:t">${m.kind === 'video' || V.out[m.id] ? `<i>${V.out[m.id] ? 'Not in report' : 'Video'}</i>` : ''}</button>`).join('')}</div>`;
+const thumbs = L => `<div class="ph">${L.map(m => `<button data-a="media" data-id="${m.id}" aria-label="${m.kind === 'video' ? 'Video' : 'Photo'}"><img alt="" data-src="${m.id}:t">${m.kind === 'video' || V.out[m.id] ? `<i>${V.out[m.id] ? 'Not in report' : 'Video'}</i>` : ''}${pinsOf(note).length > 1 && pinFor(note, m.id) ? `<u>${pinFor(note, m.id).label}</u>` : ''}</button>`).join('')}</div>`;
 function fill() { document.querySelectorAll('img[data-src]').forEach(async i => { const k = i.dataset.src; i.removeAttribute('data-src'); const u = await url(k).catch(() => ''); if (u) i.src = u; else i.remove(); }); }
 function notesPage() {
   const L = live();
   $('app').innerHTML = `<button class="b p w" data-a="new">New note</button><p class="m" style="margin-top:10px">Or tap your spot on the Plan to pin one there.</p><button class="b w" data-a="many">Add photos from the camera roll</button>${M.length ? '<button class="k" data-a="roll">Save copies to the camera roll</button>' : ''}${loose().length ? `<div class="box warn" style="margin-top:12px"><p><b>${plural(loose().length, 'unsorted photo')}.</b> They upload, but aren't in the report until you put them on a note.</p><button class="b p" data-a="sorting">Sort them</button></div>` : ''}${Object.keys(DISC).map(d => { const N = L.filter(n => n.d === d); return N.length ? `<h2>${DISC[d]}</h2>` + N.map(row).join('') : ''; }).join('')}`;
 }
 const count = L => { const v = L.filter(m => m.kind === 'video').length; return [L.length - v ? plural(L.length - v, 'photo') : '', v ? plural(v, 'video') : ''].filter(Boolean).join(', '); };
-const row = n => `<button class="it" data-a="note" data-id="${n.id}"><span class="n ${n.pin ? '' : 'no'}">${n.n}</span><span class="t"><b>${esc(n.title || n.text.slice(0, 90) || 'Photos only')}</b><small>${[n.room, count(n.media.map(i => M.find(m => m.id === i)).filter(Boolean)), n.pin ? '' : 'Not on the plan'].filter(Boolean).map(esc).join(' · ')}</small>${n.act ? `<span class="tag">Action${n.who ? ': ' + esc(n.who) : ''}</span>` : ''}</span></button>`;
+const row = n => `<button class="it" data-a="note" data-id="${n.id}"><span class="n ${pinsOf(n).length ? '' : 'no'}">${n.n}</span><span class="t"><b>${esc(n.title || n.text.slice(0, 90) || 'Photos only')}</b><small>${[n.room, count(n.media.map(i => M.find(m => m.id === i)).filter(Boolean)), pinsOf(n).length ? (pinsOf(n).length > 1 ? pinsOf(n).length + ' pins' : '') : 'Not on the plan'].filter(Boolean).map(esc).join(' · ')}</small>${n.act ? `<span class="tag">Action${n.who ? ': ' + esc(n.who) : ''}</span>` : ''}</span></button>`;
 const stamp = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 function sortPage() {
   const L = loose(); sel = new Set([...sel].filter(i => L.some(m => m.id === i))); const k = sel.size;
@@ -144,15 +169,18 @@ async function rollPage() {
 function rollBar() { const b = document.querySelector('[data-a=saveroll]'); if (!b || !rollFiles) return; const k = sel.size; b.disabled = !k; b.textContent = !k ? 'Tick some photos' : k > BATCH ? `Save the first ${BATCH} of ${k}` : `Save ${k}`; }
 async function attach(ids, n) { for (const id of ids) { const m = M.find(x => x.id === id); m.note = n ? n.id : ''; if (n && !n.media.includes(id)) n.media.push(id); await put('media', m); } await save(true); }
 function notePage() {
-  const n = note, P = n.pin && V.plans.find(p => p.id === n.pin.plan), m = n.media.map(id => M.find(x => x.id === id)).filter(Boolean);
-  $('app').innerHTML = `<div class="seg" role="group" aria-label="Discipline">${Object.keys(DISC).map(k => `<button data-a="disc" data-k="${k}" aria-pressed="${n.d === k}">${DISC[k].split(' /')[0]}</button>`).join('')}</div>
+  const n = note, P = n.pin && V.plans.find(p => p.id === n.pin.plan), Q = pinsOf(n), m = n.media.map(id => M.find(x => x.id === id)).filter(Boolean);
+  $('app').innerHTML = `${nextPin && nextPin.n === n ? '<div class="box"><p><b>Add the photo for your new pin.</b> The next one you add here goes where you just tapped.</p><button class="b" data-a="nonext">Cancel the pin</button></div>' : ''}<div class="seg" role="group" aria-label="Discipline">${Object.keys(DISC).map(k => `<button data-a="disc" data-k="${k}" aria-pressed="${n.d === k}">${DISC[k].split(' /')[0]}</button>`).join('')}</div>
   <label class="f">Subject<input id="nt" maxlength="120" value="${esc(n.title)}"></label>
-  <label class="f">Note<textarea id="nx" placeholder="Tap here, then the microphone on your keyboard, and talk">${esc(n.text)}</textarea></label>
-  <div class="row"><button class="b p g" data-a="snap">Take photo</button><button class="b g" data-a="shoot">From camera roll</button></div><p class="m" style="margin:8px 0 0"><b>Video:</b> record it in your phone's Camera app, then add it here from the camera roll.</p>${thumbs(m)}
+  <label class="f">Note<textarea id="nx" placeholder="Tap here, then the microphone on your keyboard, and talk">${esc(n.text)}</textarea></label><div id="words"></div>
+  <div class="row"><button class="b p g" data-a="snap">Take photo</button><button class="b g" data-a="shoot">From camera roll</button></div><p class="m" style="margin:8px 0 0"><b>Video:</b> record it in your phone's Camera app, then add it here from the camera roll.</p>${m.length > 1 && V.plans.length ? '<p class="m" style="margin:8px 0 0">Tap a photo to give it its own pin.</p>' : ''}${thumbs(m)}
   <label class="f">Room or location<input id="nr" maxlength="80" value="${esc(n.room)}"></label>
   <label class="ck"><input type="checkbox" id="na" ${n.act ? 'checked' : ''}>Someone needs to act on this</label><div id="whob" ${n.act ? '' : 'hidden'}><label class="f">Who<input id="nw" maxlength="80" value="${esc(n.who)}" placeholder="For example, electrical contractor"></label></div>
-  <p class="m" style="margin-top:12px">${P ? 'Pinned on ' + esc(P.name) + (n.pin.dir == null ? '.' : ', with the direction you were facing.') : 'Not on the plan.'}</p>${V.plans.length ? `<button class="b" data-a="place">${P ? 'Move pin' : 'Place on plan'}</button> ` : ''}<button class="b red" data-a="delnote">Delete note</button>`; fill();
+  <p class="m" style="margin-top:12px">${Q.length > 1 ? 'Pins ' + Q.map(p => p.label).join(', ') + ' on ' + [...new Set(Q.map(p => p.plan))].map(i => esc((V.plans.find(x => x.id === i) || {}).name)).join(' and ') + '.' : Q.length ? 'Pinned on ' + esc((V.plans.find(x => x.id === Q[0].plan) || {}).name) + (Q[0].dir == null ? '.' : ', with the direction you were facing.') : 'Not on the plan.'}</p>${V.plans.length ? `<button class="b" data-a="place">${P ? (Q.length > 1 ? 'Move pin ' + Q[0].label : 'Move pin') : 'Place on plan'}</button> ` : ''}${V.notes.some(x => x !== n && full(x)) ? '<button class="b" data-a="merge">Move into another note</button> ' : ''}<button class="b red" data-a="delnote">Delete note</button>`; fill(); words();
 }
+// Dictation often mishears trade words. These are only offered, never changed by themselves.
+const HEARD = [['stock', 'stack', /\b(single|vent|sanitary|waste|soil|drain|common|onto a|into a) stock\b/gi], ['wide together', 'wyed together', /\bwide together\b/gi], ['duck', 'duct', /\bduck(?=s|work|\b)/gi], ['waist', 'waste', /\bwaist\b/gi], ['condensation line', 'condensate line', /\bcondens(?:ation|ed|er) line/gi], ['Romax', 'Romex', /\bromax\b/gi], ['see PVC', 'CPVC', /\b(?:see|sea) p\.?v\.?c\b/gi], ['back flow', 'backflow', /\bback flow\b/gi], ['rough top', 'rooftop', /\brough top\b/gi], ['lead her', 'leader', /\blead her\b/gi], ['clean out', 'cleanout', /\bclean outs?\b/gi], ['dampener', 'damper', /\bdampener/gi], ['conduct', 'conduit', /\b(?:electrical|metal|PVC|rigid) conduct\b/gi], ['amperes panel', 'amp panel', /\bamperes panel\b/gi]];
+function words() { const b = $('words'); if (!b || !$('nx')) return; const t = $('nx').value, H = HEARD.map((h, i) => [h, i]).filter(([h]) => { h[2].lastIndex = 0; return h[2].test(t); }); b.innerHTML = H.map(([h, i]) => `<button type="button" class="b sm" data-a="word" data-i="${i}">“${esc(h[0])}” → “${esc(h[1])}”</button>`).join(''); }
 function checkPage() {
   $('app').innerHTML = `<p class="m">A reminder of what to look for. Tap a line to start a note on it. This list is not in the report.</p>${V.scope.map(d => `<h2>${DISC[d]}</h2>${TOPICS[d].map(t => { const N = live().filter(n => n.d === d && n.topic === t), na = V.na[d + t]; return `<div class="it" style="align-items:center"><button class="t k" style="text-decoration:none;color:inherit;padding:0" data-a="topic" data-d="${d}" data-t="${esc(t)}"><b>${esc(t)}</b>${N.length ? `<span class="tag ok">${plural(N.length, 'note')}</span>` : ''}</button>${N.length ? '' : `<label class="ck" style="font-weight:400"><input type="checkbox" data-na="${esc(d + t)}" ${na ? 'checked' : ''}>N/A</label>`}</div>`; }).join('')}`).join('')}`;
 }
@@ -181,9 +209,9 @@ function peoplePage() {
 
 // ---------- Plan ----------
 function planPage() {
-  if (!V.plans.length) { $('app').innerHTML = '<h1>Add your floor plans</h1><p>Do this before you leave for the site. PDF sheets or pictures both work, and you can pick several at once.</p><button class="b p w" data-a="addplan">Add floor plans</button><p class="m" style="margin-top:12px">You can also take notes without a plan.</p>'; return; }
+  if (!V.plans.length) { $('app').innerHTML = '<h1>Add your floor plans</h1><p>Do this before you leave for the site. PDF sheets or pictures both work, and you can pick several at once.</p><button class="b p w" data-a="drive">Get plans from Drive</button><p class="m" style="margin:8px 0 14px">Lists what is in the project folder under <b>Pictures / floor plans</b>.</p><button class="b w" data-a="addplan">Choose from this device</button><p class="m" style="margin-top:12px">You can also take notes without a plan.</p>'; return; }
   const P = V.plans.find(p => p.id === planAt) || V.plans[0]; planAt = P.id;
-  $('app').innerHTML = `<div id="view"><div id="world" style="width:${P.w}px;height:${P.h}px"><img alt="" width="${P.w}" height="${P.h}"></div></div><div id="ptop"><select id="ps" aria-label="Sheet">${V.plans.map(p => `<option value="${p.id}" ${p === P ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="+">Add more sheets…</option><option value="-">Rename or remove this sheet…</option></select>${placing ? '' : `<button class="b" data-a="spot" aria-pressed="${spotMode}">360</button>`}</div><div id="hint"></div>`;
+  $('app').innerHTML = `<div id="view"><div id="world" style="width:${P.w}px;height:${P.h}px"><img alt="" width="${P.w}" height="${P.h}"></div></div><div id="ptop"><select id="ps" aria-label="Sheet">${V.plans.map(p => `<option value="${p.id}" ${p === P ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="d">Get sheets from Drive…</option><option value="+">Add from this device…</option><option value="-">Rename or remove this sheet…</option></select>${placing ? '' : `<button class="b" data-a="spot" aria-pressed="${spotMode}">360</button>`}</div><div id="hint"></div>`;
   url(P.id).then(u => { const i = document.querySelector('#world img'); if (i) i.src = u; });
   const box = $('view').getBoundingClientRect();
   if (!cam || cam.id !== P.id) { const s = Math.min(box.width / P.w, box.height / P.h) * .96; cam = { id: P.id, s, min: s * .7, x: (box.width - P.w * s) / 2, y: (box.height - P.h * s) / 2 }; }
@@ -196,7 +224,7 @@ function hint() {
 function pins() {
   const w = $('world'); if (!w) return; w.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.s})`; w.querySelectorAll('.pin').forEach(p => p.remove());
   const P = V.plans.find(p => p.id === planAt), add = (x, y, t, c, dir) => { const d = document.createElement('div'); d.className = 'pin ' + c; d.style.cssText = `left:${x * P.w}px;top:${y * P.h}px;transform:scale(${1 / cam.s})`; d.innerHTML = (dir == null ? '' : `<i style="transform:rotate(${dir * 180 / Math.PI + 90}deg)"></i>`) + '<span>' + t + '</span>'; w.append(d); };
-  V.spots.filter(s => s.plan === planAt).forEach(s => add(s.x, s.y, s.n, 's')); onPlan(planAt).forEach(n => add(n.pin.x, n.pin.y, n.n, '', n.pin.dir)); if (drop) add(drop.x, drop.y, '+', 'new', drop.dir);
+  V.spots.filter(s => s.plan === planAt).forEach(s => add(s.x, s.y, s.n, 's')); onPlan(planAt).forEach(p => add(p.x, p.y, p.label, '', p.dir)); if (drop) add(drop.x, drop.y, '+', 'new', drop.dir);
 }
 function panZoom(el, P) {
   const f = new Map(); let moved = 0, multi = false, start = 0, hit = null, hold = 0, long = null;
@@ -229,19 +257,19 @@ function panZoom(el, P) {
 let deaf = 0;
 addEventListener('click', e => { if (Date.now() < deaf) { e.stopPropagation(); e.preventDefault(); } }, true);
 function landed(d) {
-  if (placing) { note = placing; placing = drop = null; note.pin = d; save(); return go({ v: 'note' }); }
-  drop = d; pins(); sheet(`<b>Add here</b>${V.scope.map(k => `<button class="b" data-a="pinnew" data-d="${k}">${DISC[k]}</button>`).join('')}<button class="k" data-a="nosheet">Cancel</button>`);
+  if (placing) { const w = placing; note = w.n; placing = drop = null; if (w.photo) { if (note.on) delete note.on[w.photo]; addPin(note, d, [w.photo]); } else note.pin = d; save(); return go({ v: 'note' }); }
+  drop = d; pins(); sheet(`<b>Add here</b>${V.scope.map(k => `<button class="b" data-a="pinnew" data-d="${k}">${DISC[k]}</button>`).join('')}${live().length ? `<b style="margin-top:6px">Or another photo for</b>${live().slice(-5).reverse().map(n => `<button class="b" style="text-align:left" data-a="pinmore" data-id="${n.id}">${n.n}. ${esc((n.title || n.text || DISC[n.d]).slice(0, 60))}</button>`).join('')}` : ''}<button class="k" data-a="nosheet">Cancel</button>`);
 }
 // Tapping a number shows that note's photos first, with the note a tap away.
-async function peek(n) {
-  const L = n.media.map(i => M.find(m => m.id === i)).filter(Boolean); note = n; if (!L.length) return go({ v: 'note' });
-  $('full').innerHTML = `<div class="gal">${L.map(m => m.kind === 'video' ? `<video controls playsinline preload="metadata" data-v="${m.id}"></video>` : `<img alt="Photo" data-v="${m.id}">`).join('')}</div><div class="cap"><b>${n.n}. ${esc(n.title || DISC[n.d])}</b>${L.length > 1 ? `<small>${plural(L.length, 'photo').replace('photos', 'photos and videos').replace(/ and videos/, L.some(m => m.kind === 'video') ? ' and videos' : '')}, swipe to see them</small>` : ''}<p>${esc(n.text.slice(0, 300))}</p></div><div class="x"><button class="b" data-a="close">Close</button><button class="b p" data-a="openpin">Open the note</button></div>`; $('full').hidden = false;
+async function peek(pin) {
+  const n = pin.n, mine = i => pinFor(n, i) && pinFor(n, i).id === pin.id, L = [...n.media.filter(mine), ...n.media.filter(i => !mine(i))].map(i => M.find(m => m.id === i)).filter(Boolean); note = n; if (!L.length) return go({ v: 'note' });
+  $('full').innerHTML = `<div class="gal">${L.map(m => m.kind === 'video' ? `<video controls playsinline preload="metadata" data-v="${m.id}"></video>` : `<img alt="Photo" data-v="${m.id}">`).join('')}</div><div class="cap"><b>${pin.label}. ${esc(n.title || DISC[n.d])}</b>${L.length > 1 ? `<small>${plural(L.length, 'photo').replace('photos', 'photos and videos').replace(/ and videos/, L.some(m => m.kind === 'video') ? ' and videos' : '')}, swipe to see them</small>` : ''}<p>${esc(n.text.slice(0, 300))}</p></div><div class="x"><button class="b" data-a="close">Close</button><button class="b p" data-a="openpin">Open the note</button></div>`; $('full').hidden = false;
   for (const e of document.querySelectorAll('#full [data-v]')) { const id = e.dataset.v; e.src = (e.tagName === 'IMG' && await url(id + ':v')) || await url(id); }
 }
 function tap(px, py, P) {
   const x = (px - cam.x) / cam.s / P.w, y = (py - cam.y) / cam.s / P.h;
   if (placing) { if (x < 0 || y < 0 || x > 1 || y > 1) return; return landed({ plan: P.id, x, y }); }
-  if (!spotMode) { const hit = onPlan(P.id).map(n => [Math.hypot((n.pin.x - x) * P.w * cam.s, (n.pin.y - y) * P.h * cam.s), n]).filter(h => h[0] < 24).sort((a, b) => a[0] - b[0])[0]; if (hit) return peek(hit[1]); }
+  if (!spotMode) { const hit = onPlan(P.id).map(p => [Math.hypot((p.x - x) * P.w * cam.s, (p.y - y) * P.h * cam.s), p]).filter(h => h[0] < 24).sort((a, b) => a[0] - b[0])[0]; if (hit) return peek(hit[1]); }
   if (x < 0 || y < 0 || x > 1 || y > 1) return;
   if (spotMode) { V.spots.push({ n: (V.spots.length ? V.spots[V.spots.length - 1].n : 0) + 1, plan: P.id, x, y, at: Date.now() }); save(); pins(); return hint(); }
   landed({ plan: P.id, x, y });
@@ -261,17 +289,17 @@ async function addPlans(files) {
           say('Adding ' + base + (want.length > 1 ? ', page ' + n : '') + '…', 60000);
           const page = await doc.getPage(n), v1 = page.getViewport({ scale: 1 }), k = Math.min(4096 / Math.max(v1.width, v1.height), Math.sqrt(16e6 / (v1.width * v1.height))), v = page.getViewport({ scale: k });
           const c = document.createElement('canvas'); c.width = Math.floor(v.width); c.height = Math.floor(v.height); const x = c.getContext('2d', { alpha: false }); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-          await page.render({ canvasContext: x, viewport: v }).promise; await addPlan(c, base + (doc.numPages > 1 ? ' p' + n : '')); page.cleanup(); ok++;
+          await page.render({ canvasContext: x, viewport: v }).promise; await addPlan(c, base + (doc.numPages > 1 ? ' p' + n : ''), f.src); page.cleanup(); ok++;
         }
         doc.destroy();
-      } else { const i = await image(f); await addPlan(shrink(i, 4000), base); ok++; }
+      } else { const i = await image(f); await addPlan(shrink(i, 4000), base, f.src); ok++; }
     } catch (e) { say('Could not add ' + f.name + '. ' + (e.message || ''), 8000); await wait(2500); }
   }
   if (ok) { await save(true); cam = null; } go({ v: 'plan' }); if (ok) say(plural(ok, 'sheet') + ' added', 2500);
 }
 const pdfLib = async () => { if (!pdfjs) { pdfjs = await import('./lib/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = new URL('lib/pdf.worker.min.mjs', location.href).href; } return pdfjs; };
 const pages = (a, max) => [...new Set(String(a || '').split(',').flatMap(s => { const m = s.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (!m) return []; const L = []; for (let i = +m[1]; i <= Math.min(max, +(m[2] || m[1])); i++) if (i > 0) L.push(i); return L; }))];
-async function addPlan(c, name) { const id = 'p' + uid(), w = c.width, h = c.height, b = await jpeg(c, .86); await put('blobs', b, id); V.plans.push({ id, name: name.slice(0, 60), w, h }); planAt = id; c.width = c.height = 0; }
+async function addPlan(c, name, src) { const id = 'p' + uid(), w = c.width, h = c.height, b = await jpeg(c, .86); await put('blobs', b, id); V.plans.push({ id, name: name.slice(0, 60), w, h, ...(src ? { src } : {}) }); planAt = id; c.width = c.height = 0; }
 
 // ---------- Photos and videos ----------
 const jpeg = (c, q) => new Promise((ok, bad) => c.toBlob(b => b ? ok(b) : bad(new Error('This phone ran out of memory for that picture')), 'image/jpeg', q));
@@ -306,7 +334,7 @@ async function taken(f, kind) {
   } catch (e) { } return 0;
 }
 async function addMedia(n, files, snapped) {
-  const v = V; let ok = 0, fresh = false;
+  const v = V; let ok = 0, fresh = false; const got = [], pin = nextPin && nextPin.n === n ? nextPin.at : null;
   for (const f of files) {
     say(`Saving ${ok + 1} of ${files.length}…`, 60000);
     const id = 'm' + uid(), kind = /^video/.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name) ? 'video' : 'photo';
@@ -318,9 +346,10 @@ async function addMedia(n, files, snapped) {
       await tx(['blobs', 'media'], 'readwrite', t => { t.objectStore('blobs').put(f, id); t.objectStore('media').put(m); });
       const back = await get('blobs', id); if (!back || back.size !== f.size || !(await back.slice(0, 64).arrayBuffer()).byteLength) throw new Error('not kept');
     } catch (e) { await tx(['blobs', 'media'], 'readwrite', t => { t.objectStore('blobs').delete(id); t.objectStore('media').delete(id); }).catch(() => { }); say('This phone could not save ' + f.name + '. It may be out of storage.', 9000); await wait(3000); continue; }
-    M.push(m); if (n) n.media.push(id); ok++; await save(true);
+    M.push(m); if (n) { n.media.push(id); got.push(id); } ok++; await save(true);
     try { const src = kind === 'video' ? await frame(f) : await image(f); if (src) { const big = shrink(src, 1400); await put('blobs', await jpeg(big, .8), id + ':v'); await put('blobs', await jpeg(shrink(big, 300), .75), id + ':t'); m.w = big.width; m.h = big.height; await put('media', m); } } catch (e) { }
   }
+  if (pin && got.length) { addPin(n, pin, got); nextPin = null; await save(true); }
   if (ok && !fresh) say(plural(ok, 'file') + ' saved on this phone'); if (!n) { if (V === v) { matched = null; go({ v: 'sort' }); } } else if (view.v === 'note' && note === n) { stash(); draw(); }
   if (ok && fresh) say('Saved. If you recorded that video from this app instead of the Camera app, its quality is low and it is not in your camera roll.', 9000);
 }
@@ -392,7 +421,7 @@ async function upload() {
     v.folder = r.folder; v.changed = v.changed === stamp ? stamp : v.changed; v.synced = stamp; await put('visits', v); end = v.changed === stamp ? 'Everything is in Drive' : 'Uploaded. You changed something meanwhile, so upload once more.';
   } catch (e) { await put('visits', v).catch(() => { }); end = e.message; }
   up = null; document.removeEventListener('visibilitychange', awake); if (lock) lock.release().catch(() => { });
-  if (view.v === 'finish') await finishPage(); say(end, 9000);
+  if (view.v === 'finish') await finishPage(); say(end, 9000); ping();
 }
 async function spotMap(p, S) {
   const c = shrink(await image(await get('blobs', p.id)), 3000), x = c.getContext('2d'), r = c.width / 110;
@@ -420,23 +449,53 @@ async function openVisit(id) { V = await get('visits', id); if (!V) return go({ 
 const acts = {
   async home() { if (up) return say('An upload is running. Pause it first.'); if (V) { tidy(); await save(true); } V = null; note = null; draft = null; go({ v: 'home' }); },
   visit() { draft = null; go({ v: view.from || 'plan' }); }, edit() { go({ v: 'edit', from: view.v }); },
-  make() { draft = null; go({ v: 'make' }); }, open(d) { return openVisit(d.id); }, tab(d) { if (view.v === 'finish' && $('sm')) V.summary = $('sm').value; go({ v: d.k }); },
+  make() { draft = null; go({ v: 'make' }); }, open(d) { return openVisit(d.id); }, async toupload(d) { await openVisit(d.id); go({ v: 'finish' }); }, tab(d) { if (view.v === 'finish' && $('sm')) V.summary = $('sm').value; go({ v: d.k }); },
   update() { if (update) update.postMessage('update'); }, remail() { mail = ''; draw(); },
   choose(d) { draft.project = { id: d.id, name: d.n }; findN++; $('pj').value = d.n; $('found').innerHTML = foundHtml([]); },
+  async drive() {
+    if (!V.project.id) return say('Link this visit to its project folder first, under Details.');
+    sheet('<b>Looking in Drive…</b><button class="k" data-a="nosheet">Cancel</button>'); let r;
+    try { r = await server('plans', { project: V.project.id }); } catch (e) { $('sheet').hidden = true; throw new Error(/unknown action/i.test(e.message) ? 'The Google script needs its update before this works. Use "Choose from this device" for now.' : e.message); }
+    if ($('sheet').hidden) return; const have = i => V.plans.some(p => p.src === i);
+    sheet(r.files.length ? `<b>Which sheets?</b>${r.files.map(f => `<label class="ck"><input type="checkbox" data-df="${esc(f.id)}" data-n="${esc(f.name)}" data-z="${f.size}" data-m="${esc(f.mime)}" ${have(f.id) ? 'disabled' : ''}><span>${esc(f.name)}${have(f.id) ? ' <small>Already added</small>' : ''}</span></label>`).join('')}<button class="b p" data-a="getplans">Add them</button><button class="k" data-a="nosheet">Cancel</button>` : `<b>No plans found</b><p>${r.folder ? 'The project\'s floor plans folder is empty.' : 'This project has no "floor plans" folder inside Pictures.'} Save the PDFs there, then try again.</p><button class="b" data-a="nosheet">OK</button>`);
+  },
+  async getplans() {
+    const L = [...document.querySelectorAll('[data-df]:checked')].map(x => ({ ...x.dataset })), files = []; if (!L.length) return say('Tick at least one sheet');
+    $('sheet').hidden = true;
+    for (const f of L) {
+      const parts = []; let at = 0;
+      while (at < +f.z || !at) { say(`Getting ${f.n}…`, 60000); let r, n = 0; for (; ;) try { r = await server('plan', { project: V.project.id, id: f.df, start: at }); break; } catch (e) { if (++n > 3 || e.signedOut) throw e; await wait(1500 * n); } const b = Uint8Array.from(atob(r.data), c => c.charCodeAt(0)); if (!b.length) break; parts.push(b); at += b.length; }
+      if (at !== +f.z) throw new Error(f.n + ' did not arrive whole. Try again.'); const file = new File(parts, f.n, { type: f.m }); file.src = f.df; files.push(file);
+    }
+    await addPlans(files);
+  },
   addplan() { $('pickplan').value = ''; $('pickplan').click(); }, spot() { spotMode = !spotMode; draw(); },
-  unspot() { V.spots.pop(); save(); pins(); hint(); }, unplace() { note = placing; placing = null; go({ v: 'note' }); }, nosheet() { drop = null; $('sheet').hidden = true; if ($('world')) pins(); },
+  unspot() { V.spots.pop(); save(); pins(); hint(); }, unplace() { note = placing.n; placing = null; go({ v: 'note' }); }, nosheet() { drop = null; $('sheet').hidden = true; if ($('world')) pins(); },
   pinnew(d) { const p = drop; drop = null; newNote(d.d, { pin: p }); }, new() { sheet(`<b>What is it about?</b>${V.scope.map(d => `<button class="b" data-a="plain" data-d="${d}">${DISC[d]}</button>`).join('')}<button class="k" data-a="nosheet">Cancel</button>`); },
+  pinmore(d) { note = V.notes.find(n => n.id === d.id); nextPin = { n: note, at: drop }; drop = null; go({ v: 'note', from: 'plan' }); }, nonext() { stash(); nextPin = null; draw(); },
+  pinphoto(d) { stash(); const p = pinFor(note, d.id); placing = { n: note, photo: d.id }; spotMode = false; if (p) planAt = p.plan; go({ v: 'plan' }); },
+  async unpinphoto(d) { stash(); delete note.on[d.id]; clean(note); await save(true); $('full').hidden = true; $('full').innerHTML = ''; draw(); },
+  merge() { stash(); save(); sheet(`<b>Move everything in note ${note.n} into</b>${V.notes.filter(n => n !== note && full(n)).sort((a, b) => a.n - b.n).map(n => `<button class="b" style="text-align:left" data-a="mergeinto" data-id="${n.id}">${n.n}. ${esc((n.title || n.text || DISC[n.d]).slice(0, 60))}</button>`).join('')}<button class="k" data-a="nosheet">Cancel</button>`); },
+  async mergeinto(d) {
+    const n = note, t = V.notes.find(x => x.id === d.id), words = n.text.trim(); if (!confirm(`Move note ${n.n}'s photos, pins and text into note ${t.n}? Note ${n.n} then goes away.`)) return;
+    const own = n.media.filter(i => !(n.on || {})[i]), rest = n.media.filter(i => (n.on || {})[i]);
+    for (const i of n.media) { const m = M.find(x => x.id === i); if (m) { m.note = t.id; await put('media', m); } } t.media.push(...n.media);
+    if (n.pin) addPin(t, n.pin, own); for (const e of n.extra || []) addPin(t, e, rest.filter(i => n.on[i] === e.id));
+    if (words && !/^see note \d+[a-z]?\.?$/i.test(words)) t.text = [t.text.trim(), (n.title.trim() && n.title.trim() !== t.title.trim() ? n.title.trim() + ': ' : '') + words].filter(Boolean).join('\n');
+    if (n.act) { t.act = true; t.who = t.who || n.who; } V.notes = V.notes.filter(x => x !== n); note = t; await save(true); go({ v: 'note', from: view.from }); say(`Note ${n.n} is now part of note ${t.n}`);
+  },
   plain(d) { newNote(d.d); }, note(d) { note = V.notes.find(n => n.id === d.id); go({ v: 'note', from: 'notes' }); },
   topic(d) { const n = live().find(x => x.d === d.d && x.topic === d.t); if (n) { note = n; go({ v: 'note' }); } else { delete V.na[d.d + d.t]; newNote(d.d, { topic: d.t, title: d.t.split(':')[0] }); } },
-  async notedone() { stash(); if (note.topic && !note.text.trim() && !note.media.length && note.title === note.topic.split(':')[0]) note.title = ''; const to = view.from !== 'notes' && note.pin ? 'plan' : 'notes'; if (note.pin) { if (planAt !== note.pin.plan) cam = null; planAt = note.pin.plan; } tidy(); await save(true); note = null; go({ v: to }); },
+  async notedone() { stash(); if (note.topic && !note.text.trim() && !note.media.length && note.title === note.topic.split(':')[0]) note.title = ''; nextPin = null; const P = pinsOf(note), to = view.from !== 'notes' && P.length ? 'plan' : 'notes'; if (P.length && !P.some(p => p.plan === planAt)) { cam = null; planAt = P[0].plan; } tidy(); await save(true); note = null; go({ v: to }); },
   disc(d) { stash(); note.d = d.k; if (!V.scope.includes(d.k)) V.scope.push(d.k); save(); document.querySelectorAll('[data-a=disc]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === d.k)); },
   // The capture setting opens the camera for stills only, so no video can be recorded this way.
   snap() { stash(); save(true); const p = $('snap'); p.value = ''; p.click(); },
+  word(d) { const h = HEARD[d.i], x = $('nx'); h[2].lastIndex = 0; x.value = x.value.replace(h[2], w => h[0].includes(' ') || w.toLowerCase() === h[0].toLowerCase() ? (/s$/i.test(w) && !/s$/i.test(h[0]) ? h[1] + 's' : h[1]) : w.replace(new RegExp(h[0], 'i'), h[1])); stash(); save(); words(); },
   shoot() { stash(); save(true); const p = $('pick'); p.accept = 'image/*,video/*'; p.value = ''; p.click(); },
-  place() { stash(); save(); placing = note; spotMode = false; if (note.pin) planAt = note.pin.plan; go({ v: 'plan' }); },
+  place() { stash(); save(); placing = { n: note }; spotMode = false; if (note.pin) planAt = note.pin.plan; go({ v: 'plan' }); },
   async delnote() { if (!confirm('Delete this note and its photos from this phone? Files already in Drive stay there.')) return; await delMedia(note.media); V.notes = V.notes.filter(n => n !== note); note = null; await save(true); go({ v: 'notes' }); },
-  async media(d) { const m = M.find(x => x.id === d.id), u = await url(m.kind === 'video' ? m.id : m.id + ':v') || await url(m.id); $('full').innerHTML = `<div class="v one">${m.kind === 'video' ? `<video controls playsinline src="${u}"></video>` : `<img alt="" src="${u}">`}</div><div class="x"><button class="b" data-a="delmedia" data-id="${m.id}">Delete</button><button class="b" data-a="inout" data-id="${m.id}">${V.out[m.id] ? 'Put in report' : 'Leave out of report'}</button><button class="b p" data-a="close">Close</button></div>`; $('full').hidden = false; },
-  async delmedia(d) { if (!confirm('Delete this from the note? If it was uploaded, the copy in Drive stays there.')) return; stash(); note.media = note.media.filter(i => i !== d.id); delete V.out[d.id]; await delMedia([d.id]); await save(true); $('full').hidden = true; draw(); },
+  async media(d) { say(''); const m = M.find(x => x.id === d.id), u = await url(m.kind === 'video' ? m.id : m.id + ':v') || await url(m.id); $('full').innerHTML = `<div class="v one">${m.kind === 'video' ? `<video controls playsinline src="${u}"></video>` : `<img alt="" src="${u}">`}</div><div class="x">${V.plans.length ? `<button class="b" data-a="pinphoto" data-id="${m.id}">${(note.on || {})[m.id] ? 'Move its pin' : 'Give it its own pin'}</button>${(note.on || {})[m.id] ? `<button class="b" data-a="unpinphoto" data-id="${m.id}">Remove its pin</button>` : ''}` : ''}<button class="b" data-a="delmedia" data-id="${m.id}">Delete</button><button class="b" data-a="inout" data-id="${m.id}">${V.out[m.id] ? 'Put in report' : 'Leave out of report'}</button><button class="b p" data-a="close">Close</button></div>`; $('full').hidden = false; },
+  async delmedia(d) { if (!confirm('Delete this from the note? If it was uploaded, the copy in Drive stays there.')) return; stash(); note.media = note.media.filter(i => i !== d.id); delete V.out[d.id]; clean(note); await delMedia([d.id]); await save(true); $('full').hidden = true; draw(); },
   many() { const p = $('pick'); p.accept = 'image/*,video/*'; p.value = ''; p.click(); }, sorting() { sel.clear(); matched = null; go({ v: 'sort' }); }, sorted() { matched = null; go({ v: 'notes' }); },
   roll() { sel = new Set(toCopy().map(m => m.id)); go({ v: 'roll' }); },
   pickroll(d, b) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); b.setAttribute('aria-pressed', sel.has(d.id)); rollBar(); },
@@ -451,17 +510,17 @@ const acts = {
   tonote() { sheet(`<b>Put ${plural(sel.size, 'photo')} on</b>${V.notes.slice().sort((a, b) => a.n - b.n).map(n => `<button class="b" style="text-align:left" data-a="putnote" data-id="${n.id}">${n.n}. ${esc((n.title || n.text || DISC[n.d]).slice(0, 60))}</button>`).join('')}<button class="k" data-a="nosheet">Cancel</button>`); },
   async putnote(d) { const n = V.notes.find(x => x.id === d.id), k = sel.size; await attach([...sel], n); sel.clear(); $('sheet').hidden = true; draw(); say(plural(k, 'photo') + ' put on note ' + n.n); },
   topin() { sheet(`<b>What are these about?</b>${V.scope.map(d => `<button class="b" data-a="newfrom" data-d="${d}">${DISC[d]}</button>`).join('')}<button class="k" data-a="nosheet">Cancel</button>`); },
-  async newfrom(d) { const ids = [...sel]; sel.clear(); newNote(d.d); await attach(ids, note); if (V.plans.length) { placing = note; spotMode = false; go({ v: 'plan' }); } else draw(); },
+  async newfrom(d) { const ids = [...sel]; sel.clear(); newNote(d.d); await attach(ids, note); if (V.plans.length) { placing = { n: note }; spotMode = false; go({ v: 'plan' }); } else draw(); },
   async delph() { if (!confirm('Delete ' + plural(sel.size, 'photo') + ' from this app? Your camera roll keeps its own copies.')) return; await delMedia([...sel]); await save(true); sel.clear(); draw(); },
   // A photo goes to the last note started before it was taken, if that was within 15 minutes.
   async match() { const N = V.notes.slice().sort((a, b) => a.at - b.at), done = []; for (const m of loose()) { const n = N.filter(x => x.at <= m.at + 999 && m.at - x.at < 9e5).pop(); if (n) { await attach([m.id], n); done.push(m.id); } } sel.clear(); matched = done.length ? done : null; draw(); if (!done.length) say('No photo was taken within 15 minutes after a note was started.', 7000); },
-  async unmatch() { for (const n of V.notes) n.media = n.media.filter(i => !matched.includes(i)); await attach(matched, null); matched = null; draw(); },
+  async unmatch() { for (const n of V.notes) { n.media = n.media.filter(i => !matched.includes(i)); clean(n); } await attach(matched, null); matched = null; draw(); },
   openpin() { go({ v: 'note' }); }, async inout(d) { stash(); if (V.out[d.id]) delete V.out[d.id]; else V.out[d.id] = true; await save(true); $('full').hidden = true; $('full').innerHTML = ''; draw(); },
   close() { $('full').hidden = true; $('full').innerHTML = ''; shared = null; },
   async share() { if (navigator.canShare && navigator.canShare({ files: [shared] })) { try { await navigator.share({ files: [shared] }); } catch (e) { if (e.name !== 'AbortError') fail('Sharing did not open. Try once more.'); } } else { const a = document.createElement('a'); a.href = URL.createObjectURL(shared); a.download = shared.name; a.click(); } },
   empty(d) { V.summary = $('sm').value; V.empty[d.d] = d.k; save(); return finishPage(); }, report() { V.summary = $('sm').value; return preview(); },
   upload() { V.summary = $('sm').value; if (V.final && gaps().length) V.final = false; return upload(); }, stop() { up.stop = true; up.wake(); progress('Pausing…', up.part || 0); },
-  async wipe() { const m = await mediaOf(V.id), safe = V.synced === V.changed && !waiting(m).length; if (up) return say('An upload is running. Pause it first.'); if (!confirm(safe ? 'Everything is in Drive. Remove this visit from this phone?' : 'NOT EVERYTHING IS IN DRIVE. Removing this visit deletes the notes and photos that have not been uploaded. Remove it anyway?')) return; await wipe(V); V = null; go({ v: 'home' }); say('Removed from this phone'); },
+  async wipe() { const m = await mediaOf(V.id), safe = V.synced === V.changed && !waiting(m).length; if (up) return say('An upload is running. Pause it first.'); if (!confirm(safe ? 'Everything is in Drive. Remove this visit from this phone?' : 'NOT EVERYTHING IS IN DRIVE. Removing this visit deletes the notes and photos that have not been uploaded. Remove it anyway?')) return; const gone = V; await wipe(V); V = null; ping(gone); go({ v: 'home' }); say('Removed from this phone'); },
   async people() { folk = null; go({ v: 'people' }); folk = await server('people'); if (view.v === 'people') draw(); },
   async pop(d) { if (d.o === 'block' && !confirm('Remove access for ' + d.e + '?')) return; folk = await server('people', { op: d.o, email: d.e }); if (view.v === 'people') draw(); say('Saved'); },
   async signout() { if (!confirm('Sign out on this phone? Visits stay on the phone, but you need a signal to sign back in.')) return; await server('signOut').catch(() => { }); setMe(null); mail = ''; go({ v: 'signin' }); }
@@ -481,7 +540,7 @@ document.addEventListener('submit', async e => {
     }
   } catch (x) { fail(x); } b.disabled = false;
 });
-document.addEventListener('input', e => { const i = e.target; if (i.id === 'pj') return findProject(i.value); if (view.v === 'note' && ['nt', 'nx', 'nr', 'nw', 'na'].includes(i.id)) { stash(); $('whob').hidden = !note.act; save(); } if (i.id === 'sm') { V.summary = i.value; save(); } });
+document.addEventListener('input', e => { const i = e.target; if (i.id === 'pj') return findProject(i.value); if (view.v === 'note' && ['nt', 'nx', 'nr', 'nw', 'na'].includes(i.id)) { stash(); $('whob').hidden = !note.act; save(); if (i.id === 'nx') words(); } if (i.id === 'sm') { V.summary = i.value; save(); } });
 document.addEventListener('change', async e => {
   const i = e.target;
   try {
@@ -491,7 +550,8 @@ document.addEventListener('change', async e => {
     else if (i.id === 'fin') { V.final = i.checked; save(); }
     else if (i.dataset.na) { if (i.checked) V.na[i.dataset.na] = true; else delete V.na[i.dataset.na]; save(); }
     else if (i.id === 'ps') {
-      if (i.value === '+') { i.value = planAt; acts.addplan(); }
+      if (i.value === 'd') { i.value = planAt; await acts.drive(); }
+      else if (i.value === '+') { i.value = planAt; acts.addplan(); }
       else if (i.value === '-') {
         const P = V.plans.find(p => p.id === planAt), a = prompt('Sheet name. Clear it to remove the sheet.', P.name); i.value = planAt; if (a === null) return;
         if (a.trim()) P.name = a.trim().slice(0, 60); else if (onPlan(P.id).length || V.spots.some(s => s.plan === P.id)) return say('This sheet has pins, so it stays.'); else { V.plans = V.plans.filter(p => p !== P); await tx(['blobs'], 'readwrite', t => { t.objectStore('blobs').delete(P.id); }); planAt = null; }
@@ -500,7 +560,14 @@ document.addEventListener('change', async e => {
     }
   } catch (x) { fail(x); }
 });
-addEventListener('resize', () => { if (view.v === 'plan' && $('view')) { cam = null; draw(); } });
+let boxW = innerWidth; addEventListener('resize', () => { resettle(); if (innerWidth !== boxW && view.v === 'plan' && $('view')) { cam = null; draw(); } boxW = innerWidth; });
+
+// An iPhone can leave the page shifted after the keyboard closes: the header then covers the top buttons and taps land off target.
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !/^(checkbox|radio|file)$/.test(document.activeElement.type);
+function settle() { if (typing()) return; const v = window.visualViewport; if (scrollX || scrollY || document.documentElement.scrollTop || document.body.scrollTop || (v && v.offsetTop > 0 && v.scale === 1)) { scrollTo(0, 1); scrollTo(0, 0); document.documentElement.scrollTop = document.body.scrollTop = 0; } }
+const resettle = () => [0, 80, 350, 800].forEach(t => setTimeout(settle, t));
+document.addEventListener('focusout', resettle); addEventListener('scroll', () => setTimeout(settle, 60)); addEventListener('pageshow', resettle);
+if (window.visualViewport) ['resize', 'scroll'].forEach(k => visualViewport.addEventListener(k, () => setTimeout(settle, 60)));
 
 // ---------- Start ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => {
@@ -516,4 +583,5 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then
   if (at && Date.now() - at.at < 36e5) { await openVisit(at.id).catch(() => go({ v: 'home' })); note = V && at.note && V.notes.find(n => n.id === at.note); if (note) go({ v: 'note' }); }
   else go({ v: 'home' });
 })();
+setTimeout(ping, 5000);
 if (me && navigator.onLine && self.SITE_VISITS) server('me').then(u => { if (u.role !== me.role) { setMe({ ...me, role: u.role }); if (view.v === 'home') draw(); } }).catch(() => { });
