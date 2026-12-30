@@ -119,7 +119,7 @@ async function homePage() {
   ${(w => w.length && navigator.onLine ? `<div class="box warn"><p><b>Not in Drive yet:</b> ${w.map(v => esc(v.project.name)).join(', ')}. If you are on Wi-Fi, upload now.</p><button class="b p" data-a="toupload" data-id="${w[0].id}">Go to upload</button></div>` : '')(L.filter(v => v.notes.some(full) && !inDrive(v, X.filter(m => m.visit === v.id))))}
   <button class="b p w" data-a="make">New site visit</button>
   <h2>Visits on this phone</h2>${L.map(v => `<button class="it" data-a="open" data-id="${v.id}"><span class="t"><b>${esc(v.project.name)}</b><small>${TYPES[v.type]}, ${nice(v.date)}</small>${line(v)}</span></button>`).join('') || '<p class="m">None yet.</p>'}
-  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 5</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
+  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 6</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
 }
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || !/iPhone|iPad|Android/.test(navigator.userAgent);
 function signinPage() {
@@ -178,27 +178,34 @@ function notePage() {
   <label class="ck"><input type="checkbox" id="na" ${n.act ? 'checked' : ''}>Someone needs to act on this</label><div id="whob" ${n.act ? '' : 'hidden'}><label class="f">Who<input id="nw" maxlength="80" value="${esc(n.who)}" placeholder="For example, electrical contractor"></label></div>
   <p class="m" style="margin-top:12px">${Q.length > 1 ? 'Pins ' + Q.map(p => p.label).join(', ') + ' on ' + [...new Set(Q.map(p => p.plan))].map(i => esc((V.plans.find(x => x.id === i) || {}).name)).join(' and ') + '.' : Q.length ? 'Pinned on ' + esc((V.plans.find(x => x.id === Q[0].plan) || {}).name) + (Q[0].dir == null ? '.' : ', with the direction you were facing.') : 'Not on the plan.'}</p>${V.plans.length ? `<button class="b" data-a="place">${P ? (Q.length > 1 ? 'Move pin ' + Q[0].label : 'Move pin') : 'Place on plan'}</button> ` : ''}${V.notes.some(x => x !== n && full(x)) ? '<button class="b" data-a="merge">Move into another note</button> ' : ''}<button class="b red" data-a="delnote">Delete note</button>`; fill(); words();
 }
-// Dictation often mishears trade words. These are only offered, never changed by themselves.
-const HEARD = [['stock', 'stack', /\b(single|vent|sanitary|waste|soil|drain|common|onto a|into a) stock\b/gi], ['wide together', 'wyed together', /\bwide together\b/gi], ['duck', 'duct', /\bduck(?=s|work|\b)/gi], ['waist', 'waste', /\bwaist\b/gi], ['condensation line', 'condensate line', /\bcondens(?:ation|ed|er) line/gi], ['Romax', 'Romex', /\bromax\b/gi], ['see PVC', 'CPVC', /\b(?:see|sea) p\.?v\.?c\b/gi], ['back flow', 'backflow', /\bback flow\b/gi], ['rough top', 'rooftop', /\brough top\b/gi], ['lead her', 'leader', /\blead her\b/gi], ['clean out', 'cleanout', /\bclean outs?\b/gi], ['dampener', 'damper', /\bdampener/gi], ['conduct', 'conduit', /\b(?:electrical|metal|PVC|rigid) conduct\b/gi], ['amperes panel', 'amp panel', /\bamperes panel\b/gi]];
-function words() { const b = $('words'); if (!b || !$('nx')) return; const t = $('nx').value, H = HEARD.map((h, i) => [h, i]).filter(([h]) => { h[2].lastIndex = 0; return h[2].test(t); }); b.innerHTML = H.map(([h, i]) => `<button type="button" class="b sm" data-a="word" data-i="${i}">“${esc(h[0])}” → “${esc(h[1])}”</button>`).join(''); }
+// Trade words (words.js) are put right as soon as a field is finished. What was dictated is kept in n.heard, and any change can be put back.
+let fixed = null;
+function fixNote(n) { const did = [], was = {}; for (const k of ['title', 'text', 'room', 'who']) { const r = trade(n[k], n.asis); if (!r.did.length) continue; was[k] = n[k]; n.heard = n.heard || {}; if (!(k in n.heard)) n.heard[k] = n[k]; n[k] = r.text; did.push(...r.did); } return did.length ? { n, did, was } : null; }
+const FIELDS = { nt: 'title', nx: 'text', nr: 'room', nw: 'who' };
+function words() { const b = $('words'); if (b) b.innerHTML = fixed && fixed.n === note ? `<span class="m">Corrected. Tap one to put it back:</span>${fixed.did.map(([a, c], i) => `<button type="button" class="b sm" data-a="putback" data-i="${i}">“${esc(a)}” → “${esc(c)}”</button>`).join('')}` : ''; }
+document.addEventListener('focusout', e => { if (view.v === 'note' && note && FIELDS[e.target.id]) { stash(); const f = fixNote(note); if (f) { fixed = f; for (const i in FIELDS) if ($(i).value !== note[FIELDS[i]]) $(i).value = note[FIELDS[i]]; words(); save(); } } else if (e.target.id === 'sm' && V) { const r = trade(e.target.value); if (r.did.length) { e.target.value = V.summary = r.text; save(); } } });
+const misheard = () => V.notes.filter(full).map(n => { const did = ['title', 'text', 'room', 'who'].flatMap(k => trade(n[k], n.asis).did); return did.length ? { n, did } : null; }).filter(Boolean);
+const heardList = L => L.map(f => `<b>Note ${f.n.n}:</b> ${f.did.map(([a, c]) => `“${esc(a)}” → “${esc(c)}”`).join(', ')}`).join('<br>');
 function checkPage() {
   $('app').innerHTML = `<p class="m">A reminder of what to look for. Tap a line to start a note on it. This list is not in the report.</p>${V.scope.map(d => `<h2>${DISC[d]}</h2>${TOPICS[d].map(t => { const N = live().filter(n => n.d === d && n.topic === t), na = V.na[d + t]; return `<div class="it" style="align-items:center"><button class="t k" style="text-decoration:none;color:inherit;padding:0" data-a="topic" data-d="${d}" data-t="${esc(t)}"><b>${esc(t)}</b>${N.length ? `<span class="tag ok">${plural(N.length, 'note')}</span>` : ''}</button>${N.length ? '' : `<label class="ck" style="font-weight:400"><input type="checkbox" data-na="${esc(d + t)}" ${na ? 'checked' : ''}>N/A</label>`}</div>`; }).join('')}`).join('')}`;
 }
 async function finishPage() {
   M = await mediaOf(V.id); if (view.v !== 'finish') return;
+  // A report that has not gone out yet is corrected straight away. One that has is only changed if you say so.
+  const H = misheard(); if (H.length && !V.report) { H.forEach(f => fixNote(f.n)); await save(true); }
   const none = V.scope.filter(d => !by(d).length), left = V.scope.flatMap(d => TOPICS[d].filter(t => !V.na[d + t] && !live().some(n => n.d === d && n.topic === t))).length, w = waiting(M), size = w.reduce((s, m) => s + m.size - (m.off || 0), 0), g = gaps().length;
-  $('app').innerHTML = `${none.length ? `<h1>Nothing noted for</h1><p>Is that right? Your answer goes in the report.</p>${none.map(d => `<b>${DISC[d]}</b><div class="seg">${Object.keys(EMPTY).map(k => `<button data-a="empty" data-d="${d}" data-k="${k}" aria-pressed="${V.empty[d] === k}">${EMPTY[k]}</button>`).join('')}</div>`).join('')}` : '<h1>Every discipline has a note</h1>'}
+  $('app').innerHTML = `${H.length ? `<div class="box ${V.report ? 'warn' : ''}"><p>${V.report ? 'These look like trade words that dictation misheard:' : 'Trade words corrected:'}</p><p>${heardList(H)}</p>${V.report ? '<button class="b p" data-a="fixall">Correct them</button>' : ''}</div>` : ''}${none.length ? `<h1>Nothing noted for</h1><p>Is that right? Your answer goes in the report.</p>${none.map(d => `<b>${DISC[d]}</b><div class="seg">${Object.keys(EMPTY).map(k => `<button data-a="empty" data-d="${d}" data-k="${k}" aria-pressed="${V.empty[d] === k}">${EMPTY[k]}</button>`).join('')}</div>`).join('')}` : '<h1>Every discipline has a note</h1>'}
   ${loose().length ? `<div class="box warn"><p><b>${plural(loose().length, 'unsorted photo')}</b> won't be in the report.</p><button class="b" data-a="sorting">Sort them</button></div>` : ''}${left ? `<p class="m">${plural(left, 'checklist line')} without a note or N/A.</p>` : ''}
   <label class="f">Summary (optional, shown first in the report)<textarea id="sm" style="min-height:110px">${esc(V.summary)}</textarea></label>
-  <h2>Report</h2><button class="b w" data-a="report" ${g || !live().length ? 'disabled' : ''}>Preview the report</button>${g ? '<p class="m" style="margin-top:8px">Answer the questions above first.</p>' : live().length ? '' : '<p class="m" style="margin-top:8px">Add a note first.</p>'}
+  <h2>Report</h2>${live().some((n, i) => n.n !== i + 1) ? `<div class="box"><p>The note numbers skip some, because notes were merged or deleted.</p><button class="b" data-a="renumber">Renumber 1 to ${live().length}</button></div>` : ''}<button class="b w" data-a="report" ${g || !live().length ? 'disabled' : ''}>Preview the report</button>${g ? '<p class="m" style="margin-top:8px">Answer the questions above first.</p>' : live().length ? '' : '<p class="m" style="margin-top:8px">Add a note first.</p>'}
   <label class="ck" style="margin-top:8px"><input type="checkbox" id="fin" ${V.final ? 'checked' : ''} ${g || !live().length ? 'disabled' : ''}>Report is ready: save the PDF to Drive</label>
   ${toCopy().length ? `<div class="box"><p><b>${count(toCopy())}</b> may not be in your camera roll.</p><button class="b" data-a="roll">Save copies</button></div>` : ''}<h2>Upload to Drive</h2><div id="upb">${upHtml(w.length, size)}</div>`;
 }
 function upHtml(n, size) {
   if (up) return `<p id="upt"></p><div class="bar"><span id="upf"></span></div><p class="m">Keep this screen open. If it stops, it carries on from the same place.</p><button class="b" data-a="stop">Pause</button>`;
   if (!V.project.id) return '<div class="box warn"><p>Link this visit to its project folder first, under Details.</p></div>';
-  const done = V.synced === V.changed && !n;
-  return `${done ? '<div class="box"><p><b>Everything is in Drive.</b></p></div>' : `<p>${n ? count(waiting(M)) + ' waiting, about ' + mb(size) + '. Wi-Fi is best.' : 'Notes are waiting to be saved.'}</p>`}
+  const done = V.synced === V.changed && !n; const old = M.filter(m => m.done && m.head && m.head.name !== fileName(m)).length;
+  return `${done ? '<div class="box"><p><b>Everything is in Drive.</b></p>' + (old ? '<p>' + plural(old, 'photo') + ' still ' + (old === 1 ? 'has its' : 'have their') + ' old name there. Update the Google script, then upload again.</p>' : '') + '</div>' : `<p>${n ? count(waiting(M)) + ' waiting, about ' + mb(size) + '. Wi-Fi is best.' : 'Notes are waiting to be saved.'}</p>`}
   <button class="b p w" data-a="upload">${done ? 'Upload again' : M.some(m => m.off && !m.done) ? 'Resume upload' : 'Upload now'}</button>${V.folder ? `<p style="margin-top:8px"><a class="k" style="display:inline-flex;align-items:center" target="_blank" rel="noopener" href="https://drive.google.com/drive/folders/${esc(V.folder)}">Open the photos in Drive</a></p>` : ''}`;
 }
 let folk = null;
@@ -358,7 +365,7 @@ async function wipe(v) { await delMedia((await mediaOf(v.id)).map(m => m.id)); a
 
 // ---------- Upload ----------
 const LETTER = { M: 'Mechanical', E: 'Electrical', P: 'Plumbing', F: 'Fire', O: 'Other' };
-function fileName(m) { const n = V.notes.find(x => x.id === m.note), ext = (m.name.match(/\.(\w{2,5})$/) || [])[1] || (m.kind === 'video' ? 'mov' : 'jpg'); return `${n ? String(n.n).padStart(2, '0') + ' ' + LETTER[n.d] + ' ' + (n.media.indexOf(m.id) + 1) : 'Unsorted ' + new Date(m.at - new Date(m.at).getTimezoneOffset() * 6e4).toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.') + ' ' + m.id.slice(-4)}.${ext.toLowerCase()}`; }
+function fileName(m) { const n = V.notes.find(x => x.id === m.note), ext = (m.name.match(/\.(\w{2,5})$/) || [])[1] || (m.kind === 'video' ? 'mov' : 'jpg'); const p = n && pinsOf(n).length > 1 && pinFor(n, m.id), own = p ? n.media.filter(i => (pinFor(n, i) || {}).id === p.id) : n ? n.media : []; return `${n ? String(n.n).padStart(2, '0') + (p ? p.label.replace(/^\d+/, '') : '') + ' ' + LETTER[n.d] + ' ' + (own.indexOf(m.id) + 1) : 'Unsorted ' + new Date(m.at - new Date(m.at).getTimezoneOffset() * 6e4).toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.') + ' ' + m.id.slice(-4)}.${ext.toLowerCase()}`; }
 const b64 = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => bad(new Error('A file on this phone could not be read')); r.readAsDataURL(b); });
 const facts = v => JSON.stringify([v.project, v.by, v.date, v.present, v.scope, v.empty, v.summary, v.plans, Object.keys(v.out).sort(), v.notes.filter(full)]);
 async function digest(s) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))), b => b.toString(16).padStart(2, '0')).join('').slice(0, 24); }
@@ -408,6 +415,12 @@ async function upload() {
       await send(m, blob, () => put('media', m), off => { job.part = (before + off) / total; progress(`Sending ${i + 1} of ${L.length} (${mb(before + off)} of ${mb(total)})`, job.part); });
       v.folder = m.folder || v.folder; before += m.size;
     }
+    // Notes may have been merged or renumbered since a photo went up, so its name in Drive follows.
+    const old = M.filter(m => m.done && m.head && m.head.name !== fileName(m)); let stale = 0;
+    for (let i = 0; i < old.length; i += 25) {
+      progress('Renaming photos in Drive…', 1); const part = old.slice(i, i + 25);
+      try { await steady(() => server('rename', { visit, items: part.map(m => ({ key: m.id, name: fileName(m) })) })); for (const m of part) { m.head.name = fileName(m); await put('media', m); } } catch (e) { if (!/unknown action/i.test(e.message)) throw e; stale = old.length; break; }
+    }
     progress('Saving the notes…', 1);
     for (const p of v.plans) { const S = v.spots.filter(s => s.plan === p.id); if (!S.length) continue; const b = await spotMap(p, S), k = 'map-' + p.id.toLowerCase() + '-' + await digest(JSON.stringify(S)); if ((v.maps || []).includes(k)) continue; await once('media', k, '360 locations - ' + p.name + '.jpg', b); (v.maps = v.maps || []).push(k); }
     if (v.final && !gaps().length && live().length) {
@@ -418,7 +431,7 @@ async function upload() {
       }
     }
     const r = await steady(() => server('record', { visit, json: JSON.stringify({ ...v, uploadedBy: me.email, files: M.map(m => ({ note: m.note, name: fileName(m), drive: m.done, at: m.at })) }, null, 1) }));
-    v.folder = r.folder; v.changed = v.changed === stamp ? stamp : v.changed; v.synced = stamp; await put('visits', v); end = v.changed === stamp ? 'Everything is in Drive' : 'Uploaded. You changed something meanwhile, so upload once more.';
+    v.folder = r.folder; v.changed = v.changed === stamp ? stamp : v.changed; v.synced = stamp; await put('visits', v); end = stale ? 'Everything is in Drive, but ' + plural(stale, 'photo') + ' kept the old name. Update the Google script, then upload again.' : v.changed === stamp ? 'Everything is in Drive' : 'Uploaded. You changed something meanwhile, so upload once more.';
   } catch (e) { await put('visits', v).catch(() => { }); end = e.message; }
   up = null; document.removeEventListener('visibilitychange', awake); if (lock) lock.release().catch(() => { });
   if (view.v === 'finish') await finishPage(); say(end, 9000); ping();
@@ -481,7 +494,8 @@ const acts = {
     const own = n.media.filter(i => !(n.on || {})[i]), rest = n.media.filter(i => (n.on || {})[i]);
     for (const i of n.media) { const m = M.find(x => x.id === i); if (m) { m.note = t.id; await put('media', m); } } t.media.push(...n.media);
     if (n.pin) addPin(t, n.pin, own); for (const e of n.extra || []) addPin(t, e, rest.filter(i => n.on[i] === e.id));
-    if (words && !/^see note \d+[a-z]?\.?$/i.test(words)) t.text = [t.text.trim(), (n.title.trim() && n.title.trim() !== t.title.trim() ? n.title.trim() + ': ' : '') + words].filter(Boolean).join('\n');
+    // A short line that only points at the other note ("see note 1") has done its job once the two are one.
+    if (words && !(words.length < 80 && new RegExp('\\bnote\\s*(?:#|number|no\\.?)?\\s*' + t.n + '\\b', 'i').test(words))) t.text = [t.text.trim(), (n.title.trim() && n.title.trim() !== t.title.trim() ? n.title.trim() + ': ' : '') + words].filter(Boolean).join('\n');
     if (n.act) { t.act = true; t.who = t.who || n.who; } V.notes = V.notes.filter(x => x !== n); note = t; await save(true); go({ v: 'note', from: view.from }); say(`Note ${n.n} is now part of note ${t.n}`);
   },
   plain(d) { newNote(d.d); }, note(d) { note = V.notes.find(n => n.id === d.id); go({ v: 'note', from: 'notes' }); },
@@ -490,7 +504,12 @@ const acts = {
   disc(d) { stash(); note.d = d.k; if (!V.scope.includes(d.k)) V.scope.push(d.k); save(); document.querySelectorAll('[data-a=disc]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === d.k)); },
   // The capture setting opens the camera for stills only, so no video can be recorded this way.
   snap() { stash(); save(true); const p = $('snap'); p.value = ''; p.click(); },
-  word(d) { const h = HEARD[d.i], x = $('nx'); h[2].lastIndex = 0; x.value = x.value.replace(h[2], w => h[0].includes(' ') || w.toLowerCase() === h[0].toLowerCase() ? (/s$/i.test(w) && !/s$/i.test(h[0]) ? h[1] + 's' : h[1]) : w.replace(new RegExp(h[0], 'i'), h[1])); stash(); save(); words(); },
+  async putback(d) { const w = fixed.did[d.i][0].toLowerCase(); stash(); note.asis = [...(note.asis || []), w]; for (const k in fixed.was) note[k] = fixed.was[k]; fixed = fixNote(note); await save(true); draw(); },
+  async renumber() {
+    if (!confirm('Renumber the notes 1 to ' + live().length + '? Pins, the report and photo names in Drive change to match at the next upload. Avoid this if someone already has the report.')) return;
+    tidy(); live().forEach((n, i) => { n.n = i + 1; }); V.nextN = live().length + 1; await save(true); await finishPage(); say('Renumbered. Upload again to update Drive.', 6000);
+  },
+  async fixall() { for (const f of misheard()) fixNote(f.n); await save(true); await finishPage(); say('Corrected. Upload again to save a new revision of the report.', 7000); },
   shoot() { stash(); save(true); const p = $('pick'); p.accept = 'image/*,video/*'; p.value = ''; p.click(); },
   place() { stash(); save(); placing = { n: note }; spotMode = false; if (note.pin) planAt = note.pin.plan; go({ v: 'plan' }); },
   async delnote() { if (!confirm('Delete this note and its photos from this phone? Files already in Drive stay there.')) return; await delMedia(note.media); V.notes = V.notes.filter(n => n !== note); note = null; await save(true); go({ v: 'notes' }); },
@@ -540,7 +559,7 @@ document.addEventListener('submit', async e => {
     }
   } catch (x) { fail(x); } b.disabled = false;
 });
-document.addEventListener('input', e => { const i = e.target; if (i.id === 'pj') return findProject(i.value); if (view.v === 'note' && ['nt', 'nx', 'nr', 'nw', 'na'].includes(i.id)) { stash(); $('whob').hidden = !note.act; save(); if (i.id === 'nx') words(); } if (i.id === 'sm') { V.summary = i.value; save(); } });
+document.addEventListener('input', e => { const i = e.target; if (i.id === 'pj') return findProject(i.value); if (view.v === 'note' && ['nt', 'nx', 'nr', 'nw', 'na'].includes(i.id)) { stash(); $('whob').hidden = !note.act; save(); if (fixed) { fixed = null; words(); } } if (i.id === 'sm') { V.summary = i.value; save(); } });
 document.addEventListener('change', async e => {
   const i = e.target;
   try {

@@ -28,7 +28,7 @@ async function makeReport(v, media, rev) {
   const pic = async id => { const b = await get('blobs', id); return b ? new Uint8Array(await b.arrayBuffer()) : null; };
 
   // Title
-  doc.addImage(K.logo, 'PNG', L, 48, 170, 92, 'logo', 'FAST'); y = 176;
+  doc.addImage(K.logo, 'PNG', L, 42, 146, 79, 'logo', 'FAST'); y = 146;
   text('SITE VISIT REPORT', 10, 'bold', RCI.forest, L, 0, 2); text(TYPES[v.type], 28, 'bold', RCI.forest, L, 0, 0); text(v.project.name, 15, 'normal', RCI.mut, L, 0, 6);
   doc.setFillColor(RCI.leaf); doc.rect(L, y, 48, 3, 'F'); y += 20;
   const facts = [['Visit date', nice(v.date)], ['Prepared by', v.by], ['Revision', String(rev)], ['Covers', v.scope.slice().sort((a, b) => 'MEPFO'.indexOf(a) - 'MEPFO'.indexOf(b)).map(d => DISC[d]).join(', ')]]; if (v.present) facts.push(['Present', v.present]);
@@ -41,26 +41,37 @@ async function makeReport(v, media, rev) {
     act.forEach((n, i) => { style(10); const a = doc.splitTextToSize(clean(n.title || n.text).slice(0, 220), 286), b = doc.splitTextToSize(clean(n.who) || 'To be assigned', W - L - cols[2] - 10), h = Math.max(a.length, b.length) * 13.5 + 9; if (y + h > H - BOT) { page(); hd(); } if (i % 2) { doc.setFillColor(RCI.alt); doc.rect(L, y, W - 2 * L, h, 'F'); } style(10, 'semi', RCI.forest); doc.text(String(n.n), cols[0] + 5, y + 14); style(10); doc.text(a, cols[1] + 5, y + 14, { lineHeightFactor: 1.35 }); doc.text(b, cols[2] + 5, y + 14, { lineHeightFactor: 1.35 }); y += h; doc.setDrawColor(RCI.line); doc.line(L, y, W - L, y); }); y += 14;
   }
 
-  // Notes by discipline
+  // Notes by discipline: words on the left, photos beside them. Photos that don't fit beside the words go three across below.
+  const X0 = L + 34, SIDE = 200, GAP = 14, shots = n => n.media.filter(i => !out[i]).map(file).filter(m => m && m.w), size = (m, w, h) => { const k = Math.min(w / m.w, h / m.h); return { m, w: m.w * k, h: m.h * k }; };
+  const place = n => { const Q = pinsOf(n), on = [...new Set(Q.map(p => p.plan))].map(i => (v.plans.find(p => p.id === i) || {}).name).filter(Boolean).join(' and '); return [n.room, on ? (Q.length > 1 ? 'Pins ' : 'Pin ') + Q.map(p => p.label).join(', ') + ' on ' + on : ''].filter(Boolean).join('  |  '); };
+  const lines = (s, z, w, wide) => { if (!clean(s)) return []; style(z, w); return doc.splitTextToSize(clean(s), wide); };
+  const plan = n => {
+    const P = shots(n), wide = W - L - X0 - (P.length ? SIDE + GAP : 0), who = n.act ? lines('Action needed: ' + (clean(n.who) || 'to be assigned'), 9.5, 'semi', wide - 14) : [];
+    const words = (n.title.trim() ? lines(n.title, 12.5, 'semi', wide).length * 17.5 : 2) + lines(place(n), 9.5, '', wide).length * 13.3 + 2 + lines(n.text, 11, '', wide).length * 15.4 + 3 + (who.length ? who.length * 13 + 10 : 0);
+    const side = []; let h = 0; for (const m of P) { const t = size(m, SIDE, 185); if (side.length && (h > words - 60 || h + t.h > H - BOT - TOP - 20)) break; side.push(t); h += t.h + 8; }
+    return { P, wide, who, side, rest: P.slice(side.length), need: Math.min(Math.max(words, h) + 6, H - BOT - TOP) };
+  };
+  const photo = async (n, t, X, Y) => {
+    const b = await pic(t.m.id + ':v'); if (b) doc.addImage(b, 'JPEG', X, Y, t.w, t.h, t.m.id, 'FAST');
+    if (t.m.kind === 'video') { doc.setFillColor(RCI.ink); doc.rect(X, Y + t.h - 16, 88, 16, 'F'); style(9, 'semi', '#ffffff'); doc.text('Still from video', X + 6, Y + t.h - 5); }
+    const own = pinsOf(n).length > 1 && pinFor(n, t.m.id); if (own) { badge(own.label, X + 13, Y + 13, 10); photoAt.push({ label: own.label, page: doc.getCurrentPageInfo().pageNumber, x: X + 2, y: Y + 2 }); }
+  };
   for (const d of Object.keys(DISC).filter(k => v.scope.includes(k))) {
-    const D = N.filter(n => n.d === d); head(DISC[d], D.length ? 150 : 70);
+    const D = N.filter(n => n.d === d); head(DISC[d], D.length ? Math.min(plan(D[0]).need + 58, H - BOT - TOP) : 70);
     if (!D.length) { text((v.empty[d] === 'none' ? 'Nothing to report.' : 'Not reviewed during this visit.'), 11, 'normal', RCI.ink, L, 0, 10); continue; }
     for (const n of D) {
-      room(56); const x = L + 34; noteAt[n.n] = { page: doc.getCurrentPageInfo().pageNumber, y }; badge(n.n, L + 12, y + 11, 12);
-      const Q = pinsOf(n), on = [...new Set(Q.map(p => p.plan))].map(i => (v.plans.find(p => p.id === i) || {}).name).filter(Boolean).join(' and '); if (n.title) text(n.title, 12.5, 'semi', RCI.ink, x, 0, 0); else y += 2;
-      const where = [n.room, on ? (Q.length > 1 ? 'Pins ' : 'Pin ') + Q.map(p => p.label).join(', ') + ' on ' + on : ''].filter(Boolean).join('  |  '); if (where) text(where, 9.5, 'normal', RCI.mut, x, 0, 2);
-      if (n.text.trim()) text(n.text, 11, 'normal', RCI.ink, x, 0, 3);
-      if (n.act) { style(9.5, 'semi'); const s = 'Action needed: ' + (clean(n.who) || 'to be assigned'), w = doc.getTextWidth(s) + 14; room(22); doc.setFillColor(RCI.wbg); doc.rect(x, y + 1, w, 17, 'F'); style(9.5, 'semi', RCI.warn); doc.text(s, x + 7, y + 13); y += 23; }
-      const P = n.media.filter(i => !out[i]).map(file).filter(m => m && m.w), wide = (W - L - x - 12) / 2, tall = 205;
-      for (let i = 0; i < P.length; i += 2) {
-        const two = P.slice(i, i + 2).map(m => { const k = Math.min(wide / m.w, tall / m.h); return { m, w: m.w * k, h: m.h * k }; }), h = Math.max(...two.map(t => t.h)); room(h + 22);
-        for (let j = 0; j < two.length; j++) { const t = two[j], b = await pic(t.m.id + ':v'), X = x + j * (wide + 12); if (b) doc.addImage(b, 'JPEG', X, y + 4, t.w, t.h, t.m.id, 'FAST'); if (t.m.kind === 'video') { doc.setFillColor(RCI.ink); doc.rect(X, y + 4 + t.h - 16, 88, 16, 'F'); style(9, 'semi', '#ffffff'); doc.text('Still from video', X + 6, y + 4 + t.h - 5); }
-          const own = Q.length > 1 && pinFor(n, t.m.id); if (own) { badge(own.label, X + 13, y + 17, 10); photoAt.push({ label: own.label, page: doc.getCurrentPageInfo().pageNumber, x: X + 2, y: y + 6 }); } }
-        y += h + 12;
-      }
+      const B = plan(n), x = X0; if (n !== D[0]) { if (y + 6 + B.need > H - BOT) page(); else { doc.setDrawColor(RCI.line); doc.setLineWidth(.6); doc.line(x, y - 4, W - L, y - 4); y += 6; } } const p0 = doc.getCurrentPageInfo().pageNumber; noteAt[n.n] = { page: p0, y }; badge(n.n, L + 12, y + 11, 12);
+      let Y = y + 2; for (const t of B.side) { await photo(n, t, W - L - t.w, Y); Y += t.h + 8; }
+      if (n.title.trim()) text(n.title, 12.5, 'semi', RCI.ink, x, B.wide, 0); else y += 2;
+      if (place(n)) text(place(n), 9.5, 'normal', RCI.mut, x, B.wide, 2); if (n.text.trim()) text(n.text, 11, 'normal', RCI.ink, x, B.wide, 3);
+      if (B.who.length) { style(9.5, 'semi'); const w = Math.max(...B.who.map(l => doc.getTextWidth(l))) + 14, h = B.who.length * 13 + 4; room(h + 4); doc.setFillColor(RCI.wbg); doc.rect(x, y + 1, w, h, 'F'); style(9.5, 'semi', RCI.warn); B.who.forEach((l, i) => doc.text(l, x + 7, y + 13 + i * 13)); y += h + 6; }
+      if (doc.getCurrentPageInfo().pageNumber === p0) y = Math.max(y, Y);
+      const third = (W - L - x - 20) / 3;
+      for (let i = 0; i < B.rest.length; i += 3) { const R = B.rest.slice(i, i + 3).map(m => size(m, third, 165)), h = Math.max(...R.map(t => t.h)); room(h + 10); for (let k = 0; k < R.length; k++) await photo(n, R[k], x + k * (third + 10), y + 2); y += h + 10; }
       const lost = n.media.filter(i => !out[i]).map(file).filter(m => m && !m.w).length; if (lost) text(plural(lost, 'more file') + ' on record with RCI.', 9.5, 'normal', RCI.mut, x, 0, 2);
       y += 10;
     }
+    y += 4;
   }
 
   // Plans with numbered pins
