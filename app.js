@@ -119,7 +119,7 @@ async function homePage() {
   ${(w => w.length && navigator.onLine ? `<div class="box warn"><p><b>Not in Drive yet:</b> ${w.map(v => esc(v.project.name)).join(', ')}. If you are on Wi-Fi, upload now.</p><button class="b p" data-a="toupload" data-id="${w[0].id}">Go to upload</button></div>` : '')(L.filter(v => v.notes.some(full) && !inDrive(v, X.filter(m => m.visit === v.id))))}
   <button class="b p w" data-a="make">New site visit</button>
   <h2>Visits on this phone</h2>${L.map(v => `<button class="it" data-a="open" data-id="${v.id}"><span class="t"><b>${esc(v.project.name)}</b><small>${TYPES[v.type]}, ${nice(v.date)}</small>${line(v)}</span></button>`).join('') || '<p class="m">None yet.</p>'}
-  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 6</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
+  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 7</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
 }
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || !/iPhone|iPad|Android/.test(navigator.userAgent);
 function signinPage() {
@@ -442,11 +442,11 @@ async function spotMap(p, S) {
   S.forEach(s => { const X = s.x * c.width, Y = s.y * c.height; x.fillStyle = '#fff'; x.strokeStyle = '#0b3f7a'; x.lineWidth = r / 5; x.fillRect(X - r, Y - r, 2 * r, 2 * r); x.strokeRect(X - r, Y - r, 2 * r, 2 * r); x.fillStyle = '#0b3f7a'; x.fillText(s.n, X, Y); });
   return jpeg(c, .85);
 }
-const reportName = (v, rev) => `${v.date} ${TYPES[v.type]} - ${v.project.name}${rev > 1 ? ' - Rev ' + rev : ''}.pdf`.replace(/[\\/:*?"<>|]/g, ' ');
+const reportName = (v, rev) => `${v.date} ${TYPES[v.type]} - ${v.project.name}${rev > 1 ? ' - Rev ' + (rev - 1) : ''}.pdf`.replace(/[\\/:*?"<>|]/g, ' ');
 let shared = null;
 async function preview() {
   say('Making the report…', 60000); await save(true); M = await mediaOf(V.id);
-  const h = await digest(facts(V)), rev = V.report ? V.report.rev + (V.report.hash === h ? 0 : 1) : 1, b = await makeReport(V, M, rev);
+  const h = await digest(facts(V)), same = V.report && V.report.hash === h, rev = V.report ? V.report.rev + (same ? 0 : 1) : 1, b = await makeReport(V, M, rev, same ? V.report.at : 0);
   shared = new File([b], reportName(V, rev), { type: 'application/pdf' }); say('');
   $('full').innerHTML = '<div class="v"></div><div class="x"><button class="b" data-a="close">Close</button><button class="b p" data-a="share">Share the PDF</button></div>'; $('full').hidden = false;
   const lib = await pdfLib(), doc = await lib.getDocument({ data: new Uint8Array(await b.arrayBuffer()), isEvalSupported: false }).promise, box = document.querySelector('#full .v'), wide = Math.min(1400, box.clientWidth * Math.min(2, devicePixelRatio || 1));

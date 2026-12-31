@@ -9,7 +9,9 @@ async function reportKit() {
   const [a, b, c, logo, sym] = await Promise.all(['lib/sans-400.ttf', 'lib/sans-600.ttf', 'lib/sans-700.ttf', 'img/logo.png', 'img/symbol.png'].map(data));
   return kit = { fonts: [['normal', a], ['semi', b], ['bold', c]], logo, sym };
 }
-async function makeReport(v, media, rev) {
+// The first report is the Initial Distribution; each changed one after it is Revision 1, 2, 3, as on construction documents.
+async function makeReport(v, media, rev, made) {
+  const issued = new Date(made || Date.now()).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), issue = (rev > 1 ? rev - 1 : 'Initial Distribution') + ' - ' + issued;
   const K = await reportKit(), doc = new self.jspdf.jsPDF({ unit: 'pt', format: 'letter', compress: true }), L = 54, TOP = 78, BOT = 66;
   K.fonts.forEach(([s, d]) => { doc.addFileToVFS(s + '.ttf', d.slice(d.indexOf(',') + 1)); doc.addFont(s + '.ttf', 'S', s); });
   doc.setProperties({ title: `${TYPES[v.type]} - ${v.project.name}`, author: 'RCI Engineering, Inc.' });
@@ -31,7 +33,7 @@ async function makeReport(v, media, rev) {
   doc.addImage(K.logo, 'PNG', L, 42, 146, 79, 'logo', 'FAST'); y = 146;
   text('SITE VISIT REPORT', 10, 'bold', RCI.forest, L, 0, 2); text(TYPES[v.type], 28, 'bold', RCI.forest, L, 0, 0); text(v.project.name, 15, 'normal', RCI.mut, L, 0, 6);
   doc.setFillColor(RCI.leaf); doc.rect(L, y, 48, 3, 'F'); y += 20;
-  const facts = [['Visit date', nice(v.date)], ['Prepared by', v.by], ['Revision', String(rev)], ['Covers', v.scope.slice().sort((a, b) => 'MEPFO'.indexOf(a) - 'MEPFO'.indexOf(b)).map(d => DISC[d]).join(', ')]]; if (v.present) facts.push(['Present', v.present]);
+  const facts = [['Visit date', nice(v.date)], ['Prepared by', v.by], ['Revision', issue], ['Covers', v.scope.slice().sort((a, b) => 'MEPFO'.indexOf(a) - 'MEPFO'.indexOf(b)).map(d => DISC[d]).join(', ')]]; if (v.present) facts.push(['Present', v.present]);
   facts.forEach(([k, t]) => { const y0 = y; style(10.5); const n = doc.splitTextToSize(clean(t), W - 2 * L - 100).length; room(n * 14.7 + 9); doc.setDrawColor(RCI.line); doc.setLineWidth(.6); doc.line(L, y, W - L, y); style(10.5, 'semi', RCI.mut); doc.text(k, L, y + 15); y += 4; text(t, 10.5, 'normal', RCI.ink, L + 100, 0, 5); });
   doc.setDrawColor(RCI.line); doc.line(L, y, W - L, y); y += 16;
   if (v.summary.trim()) { head('Summary'); text(v.summary, 11, 'normal', RCI.ink, L, 0, 8); }
@@ -41,14 +43,14 @@ async function makeReport(v, media, rev) {
     act.forEach((n, i) => { style(10); const a = doc.splitTextToSize(clean(n.title || n.text).slice(0, 220), 286), b = doc.splitTextToSize(clean(n.who) || 'To be assigned', W - L - cols[2] - 10), h = Math.max(a.length, b.length) * 13.5 + 9; if (y + h > H - BOT) { page(); hd(); } if (i % 2) { doc.setFillColor(RCI.alt); doc.rect(L, y, W - 2 * L, h, 'F'); } style(10, 'semi', RCI.forest); doc.text(String(n.n), cols[0] + 5, y + 14); style(10); doc.text(a, cols[1] + 5, y + 14, { lineHeightFactor: 1.35 }); doc.text(b, cols[2] + 5, y + 14, { lineHeightFactor: 1.35 }); y += h; doc.setDrawColor(RCI.line); doc.line(L, y, W - L, y); }); y += 14;
   }
 
-  // Notes by discipline: words on the left, photos beside them. Photos that don't fit beside the words go three across below.
+  // Notes by discipline: words on the left, photos beside them. One or two photos always stay beside; with three or more, those that don't fit go three across below.
   const X0 = L + 34, SIDE = 200, GAP = 14, shots = n => n.media.filter(i => !out[i]).map(file).filter(m => m && m.w), size = (m, w, h) => { const k = Math.min(w / m.w, h / m.h); return { m, w: m.w * k, h: m.h * k }; };
   const place = n => { const Q = pinsOf(n), on = [...new Set(Q.map(p => p.plan))].map(i => (v.plans.find(p => p.id === i) || {}).name).filter(Boolean).join(' and '); return [n.room, on ? (Q.length > 1 ? 'Pins ' : 'Pin ') + Q.map(p => p.label).join(', ') + ' on ' + on : ''].filter(Boolean).join('  |  '); };
   const lines = (s, z, w, wide) => { if (!clean(s)) return []; style(z, w); return doc.splitTextToSize(clean(s), wide); };
   const plan = n => {
     const P = shots(n), wide = W - L - X0 - (P.length ? SIDE + GAP : 0), who = n.act ? lines('Action needed: ' + (clean(n.who) || 'to be assigned'), 9.5, 'semi', wide - 14) : [];
     const words = (n.title.trim() ? lines(n.title, 12.5, 'semi', wide).length * 17.5 : 2) + lines(place(n), 9.5, '', wide).length * 13.3 + 2 + lines(n.text, 11, '', wide).length * 15.4 + 3 + (who.length ? who.length * 13 + 10 : 0);
-    const side = []; let h = 0; for (const m of P) { const t = size(m, SIDE, 185); if (side.length && (h > words - 60 || h + t.h > H - BOT - TOP - 20)) break; side.push(t); h += t.h + 8; }
+    const side = []; let h = 0; for (const m of P) { const t = size(m, P.length === 2 ? 182 : SIDE, 185); if (side.length && P.length > 2 && (h > words - 60 || h + t.h > H - BOT - TOP - 20)) break; side.push(t); h += t.h + 8; }
     return { P, wide, who, side, rest: P.slice(side.length), need: Math.min(Math.max(words, h) + 6, H - BOT - TOP) };
   };
   const photo = async (n, t, X, Y) => {
@@ -91,7 +93,7 @@ async function makeReport(v, media, rev) {
   for (let i = 1; i <= T; i++) {
     doc.setPage(i); const w = doc.internal.pageSize.getWidth(), h = doc.internal.pageSize.getHeight(); style(9, 'normal', RCI.mut);
     if (i > 1) { doc.addImage(K.sym, 'PNG', L, 24, 25, 25, 'sym', 'FAST'); doc.text(clean(`${TYPES[v.type]}  |  ${v.project.name}`), w - L, 40, { align: 'right' }); doc.setDrawColor(RCI.line); doc.setLineWidth(.6); doc.line(L, 55, w - L, 55); }
-    doc.setDrawColor(RCI.forest); doc.setLineWidth(1.5); doc.line(L, h - 48, w - L, h - 48); doc.text(`Rev ${rev}  |  ${v.date}  |  RCI Engineering, Inc.  |  rcieng.com`, L, h - 34); doc.text(`Page ${i} of ${T}`, w - L, h - 34, { align: 'right' }); if (i === 1) doc.text(RCI.address, L, h - 22);
+    doc.setDrawColor(RCI.forest); doc.setLineWidth(1.5); doc.line(L, h - 48, w - L, h - 48); doc.text(`${rev > 1 ? 'Revision ' : ''}${issue}  |  RCI Engineering, Inc.  |  rcieng.com`, L, h - 34); doc.text(`Page ${i} of ${T}`, w - L, h - 34, { align: 'right' }); if (i === 1) doc.text(RCI.address, L, h - 22);
   }
   return doc.output('blob');
 }
