@@ -1,5 +1,5 @@
 // Keeps the whole app on the phone so it opens with no signal. Raise V with every change to any file here.
-const V = 'visits-8';
+const V = 'visits-9';
 const FILES = ['./', 'app.css', 'app.js', 'words.js', 'report.js', 'settings.js', 'manifest.json', 'icon.png', 'img/logo.png', 'img/symbol.png', 'img/symbol-rev.png',
   'lib/jspdf.umd.min.js', 'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/sans-400.ttf', 'lib/sans-600.ttf', 'lib/sans-700.ttf',
   ...['FoxitDingbats.pfb', 'FoxitFixed.pfb', 'FoxitFixedBold.pfb', 'FoxitFixedBoldItalic.pfb', 'FoxitFixedItalic.pfb', 'FoxitSerif.pfb', 'FoxitSerifBold.pfb', 'FoxitSerifBoldItalic.pfb', 'FoxitSerifItalic.pfb', 'FoxitSymbol.pfb', 'LiberationSans-Bold.ttf', 'LiberationSans-BoldItalic.ttf', 'LiberationSans-Italic.ttf', 'LiberationSans-Regular.ttf'].map(f => 'lib/standard_fonts/' + f)];

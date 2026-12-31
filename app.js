@@ -100,7 +100,8 @@ const waiting = L => L.filter(m => !m.done), loose = () => M.filter(m => !m.note
 // 360 photos: v.pano is 'yes' or 'no', and v.tour is the link to them, usually added later once they are mapped.
 const pano = v => v.pano || (v.spots.length ? 'yes' : ''), tour = v => pano(v) === 'yes' ? v.tour || '' : '';
 const webLink = s => { s = s.trim(); if (!s) return ''; try { const u = new URL(/^[a-z]+:/i.test(s) ? s : 'https://' + s); return /^https?:$/.test(u.protocol) && /\.[a-z]{2,}$/i.test(u.hostname) && !/\s/.test(s) ? u.href : null; } catch (e) { return null; } };
-const tourName = v => `${v.project.name.replace(/^\d{5}\w*[\s-]*/, '') || v.project.name} 360s ${v.date}.url`.replace(/[\\/:*?"<>|]/g, ' ');
+// "26102 Casale Residence - Floridian" becomes "Casale Residence". Hyphens inside a word stay.
+const tourName = v => `${v.project.name.replace(/^\d{5}\w*[\s-]*/, '').split(/\s+[-\u2013\u2014]+\s+/)[0].trim() || v.project.name} 360s ${v.date}.url`.replace(/[\\/:*?"<>|]/g, ' ');
 const gaps = () => V.scope.filter(d => !by(d).length && !V.empty[d]).concat(pano(V) ? [] : ['360']);
 function draw() {
   const T = view.v, inVisit = V && ['plan', 'notes', 'check', 'finish'].includes(T);
@@ -123,7 +124,7 @@ async function homePage() {
   ${(w => w.length && navigator.onLine ? `<div class="box warn"><p><b>Not in Drive yet:</b> ${w.map(v => esc(v.project.name)).join(', ')}. If you are on Wi-Fi, upload now.</p><button class="b p" data-a="toupload" data-id="${w[0].id}">Go to upload</button></div>` : '')(L.filter(v => v.notes.some(full) && !inDrive(v, X.filter(m => m.visit === v.id))))}
   <button class="b p w" data-a="make">New site visit</button>
   <h2>Visits on this phone</h2>${L.map(v => `<button class="it" data-a="open" data-id="${v.id}"><span class="t"><b>${esc(v.project.name)}</b><small>${TYPES[v.type]}, ${nice(v.date)}</small>${line(v)}${need(v)}</span></button>`).join('') || '<p class="m">None yet.</p>'}
-  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 8</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
+  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 9</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
 }
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || !/iPhone|iPad|Android/.test(navigator.userAgent);
 function signinPage() {
