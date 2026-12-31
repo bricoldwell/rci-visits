@@ -42,7 +42,7 @@ let msgT; function say(t, ms) { $('msg').textContent = t; clearTimeout(msgT); if
 const fail = e => say(String(e && e.message || e).replace(/^\w*Error: /, ''), 8000);
 // Only a real edit counts as a change, so just looking at an uploaded visit keeps it marked as in Drive.
 let lastSig = '';
-const sig = v => JSON.stringify({ ...v, changed: 0, synced: 0, folder: '', maps: 0, report: 0 });
+const sig = v => JSON.stringify({ ...v, changed: 0, synced: 0, folder: '', maps: 0, report: 0, shortcut: 0 });
 async function save(now) {
   clearTimeout(timer); const v = V; if (!v) return;
   const go = async () => { const k = sig(v); if (k !== lastSig) { v.changed = Date.now(); lastSig = k; pingSoon(); } try { await put('visits', v); } catch (e) { fail('This phone could not save that. Free up some storage, then try again.'); } };
@@ -97,7 +97,11 @@ const pinFor = (n, id) => pinsOf(n).find(p => p.id === ((n.on || {})[id] || ''))
 function addPin(n, d, ids) { const id = 's' + uid(), { plan, x, y, dir } = d; (n.extra = n.extra || []).push({ id, plan, x, y, ...(dir == null ? {} : { dir }), ...(ids.length ? {} : { keep: true }) }); n.on = n.on || {}; ids.forEach(i => n.on[i] = id); clean(n); }
 function clean(n) { if (!n.extra) return; Object.keys(n.on || {}).forEach(i => { if (!n.media.includes(i)) delete n.on[i]; }); const used = Object.values(n.on || {}); n.extra = n.extra.filter(e => e.keep || used.includes(e.id)); if (!n.extra.length) { delete n.extra; delete n.on; } }
 const waiting = L => L.filter(m => !m.done), loose = () => M.filter(m => !m.note).sort((a, b) => a.at - b.at);
-const gaps = () => V.scope.filter(d => !by(d).length && !V.empty[d]);
+// 360 photos: v.pano is 'yes' or 'no', and v.tour is the link to them, usually added later once they are mapped.
+const pano = v => v.pano || (v.spots.length ? 'yes' : ''), tour = v => pano(v) === 'yes' ? v.tour || '' : '';
+const webLink = s => { s = s.trim(); if (!s) return ''; try { const u = new URL(/^[a-z]+:/i.test(s) ? s : 'https://' + s); return /^https?:$/.test(u.protocol) && /\.[a-z]{2,}$/i.test(u.hostname) && !/\s/.test(s) ? u.href : null; } catch (e) { return null; } };
+const tourName = v => `${v.project.name.replace(/^\d{5}\w*[\s-]*/, '') || v.project.name} 360s ${v.date}.url`.replace(/[\\/:*?"<>|]/g, ' ');
+const gaps = () => V.scope.filter(d => !by(d).length && !V.empty[d]).concat(pano(V) ? [] : ['360']);
 function draw() {
   const T = view.v, inVisit = V && ['plan', 'notes', 'check', 'finish'].includes(T);
   const title = { home: 'Site Visits', signin: 'Site Visits', make: 'New site visit', people: 'People', sort: 'Unsorted photos', roll: 'Save to camera roll', note: note ? 'Note ' + note.n : '', edit: 'Visit details' }[T] || (V ? V.project.name : '');
@@ -112,14 +116,14 @@ async function nudge() { const X = await all('media').catch(() => []), L = (awai
 async function homePage() {
   const L = (await all('visits')).sort((a, b) => b.created - a.created), X = await all('media');
   if (view.v !== 'home') return;
-  const line = v => { const m = X.filter(x => x.visit === v.id), w = waiting(m).length; return v.synced === v.changed && !w ? '<span class="tag ok">In Drive</span>' : v.synced || m.some(x => x.done || x.off) ? `<span class="tag">Not all uploaded</span>` : '<span class="tag">Only on this phone</span>'; };
+  const line = v => { const m = X.filter(x => x.visit === v.id), w = waiting(m).length; return v.synced === v.changed && !w ? '<span class="tag ok">In Drive</span>' : v.synced || m.some(x => x.done || x.off) ? `<span class="tag">Not all uploaded</span>` : '<span class="tag">Only on this phone</span>'; }, need = v => pano(v) === 'yes' && !v.tour ? '<span class="tag">360 link needed</span>' : '';
   $('app').innerHTML = `${update ? '<div class="box"><p><b>An update is ready.</b> Your visits stay as they are.</p><button class="b p" data-a="update">Update now</button></div>' : ''}
   <div class="box ${ready ? '' : 'warn'}"><p>${ready ? '<b>Ready to use without signal.</b>' : '<b>Getting ready for offline use.</b> Keep this open with a signal until this message changes.'}${navigator.onLine ? '' : ' You are offline now.'}</p></div>
   ${standalone() ? '' : '<div class="box warn"><p><b>Add this to your home screen first.</b> On iPhone, tap Share, then Add to Home Screen, and open it from the new icon. Visits made here in the browser stay in the browser.</p></div>'}
   ${(w => w.length && navigator.onLine ? `<div class="box warn"><p><b>Not in Drive yet:</b> ${w.map(v => esc(v.project.name)).join(', ')}. If you are on Wi-Fi, upload now.</p><button class="b p" data-a="toupload" data-id="${w[0].id}">Go to upload</button></div>` : '')(L.filter(v => v.notes.some(full) && !inDrive(v, X.filter(m => m.visit === v.id))))}
   <button class="b p w" data-a="make">New site visit</button>
-  <h2>Visits on this phone</h2>${L.map(v => `<button class="it" data-a="open" data-id="${v.id}"><span class="t"><b>${esc(v.project.name)}</b><small>${TYPES[v.type]}, ${nice(v.date)}</small>${line(v)}</span></button>`).join('') || '<p class="m">None yet.</p>'}
-  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 7</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
+  <h2>Visits on this phone</h2>${L.map(v => `<button class="it" data-a="open" data-id="${v.id}"><span class="t"><b>${esc(v.project.name)}</b><small>${TYPES[v.type]}, ${nice(v.date)}</small>${line(v)}${need(v)}</span></button>`).join('') || '<p class="m">None yet.</p>'}
+  <h2>Account</h2><p class="m">${esc(me.email)}<br>Version 8</p>${me.role === 'admin' ? '<button class="k" data-a="people">People</button>' : ''}<button class="k" data-a="signout">Sign out</button>`;
 }
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || !/iPhone|iPad|Android/.test(navigator.userAgent);
 function signinPage() {
@@ -196,6 +200,7 @@ async function finishPage() {
   const none = V.scope.filter(d => !by(d).length), left = V.scope.flatMap(d => TOPICS[d].filter(t => !V.na[d + t] && !live().some(n => n.d === d && n.topic === t))).length, w = waiting(M), size = w.reduce((s, m) => s + m.size - (m.off || 0), 0), g = gaps().length;
   $('app').innerHTML = `${H.length ? `<div class="box ${V.report ? 'warn' : ''}"><p>${V.report ? 'These look like trade words that dictation misheard:' : 'Trade words corrected:'}</p><p>${heardList(H)}</p>${V.report ? '<button class="b p" data-a="fixall">Correct them</button>' : ''}</div>` : ''}${none.length ? `<h1>Nothing noted for</h1><p>Is that right? Your answer goes in the report.</p>${none.map(d => `<b>${DISC[d]}</b><div class="seg">${Object.keys(EMPTY).map(k => `<button data-a="empty" data-d="${d}" data-k="${k}" aria-pressed="${V.empty[d] === k}">${EMPTY[k]}</button>`).join('')}</div>`).join('')}` : '<h1>Every discipline has a note</h1>'}
   ${loose().length ? `<div class="box warn"><p><b>${plural(loose().length, 'unsorted photo')}</b> won't be in the report.</p><button class="b" data-a="sorting">Sort them</button></div>` : ''}${left ? `<p class="m">${plural(left, 'checklist line')} without a note or N/A.</p>` : ''}
+  <h2>360 photos</h2><b>Were any 360 photos taken?</b><div class="seg">${[['yes', 'Yes'], ['no', 'No']].map(([k, t]) => `<button data-a="pano" data-k="${k}" aria-pressed="${pano(V) === k}">${t}</button>`).join('')}</div>${pano(V) === 'yes' ? `<label class="f">Link to the 360 photos<input id="tour" type="url" inputmode="url" autocapitalize="none" autocorrect="off" placeholder="Paste it here once they are mapped" value="${esc(V.tour || '')}"></label><p class="m" style="margin:8px 0 0">${tour(V) ? `<a class="k" target="_blank" rel="noopener" href="${esc(tour(V))}">Open it to check</a><br>It goes in the report, and a shortcut goes with the photos in Drive.` : 'You can upload the notes and photos now and add this later. If the report goes to Drive first, adding the link makes it Revision ' + (V.report ? V.report.rev : 1) + '.'}</p>` : ''}
   <label class="f">Summary (optional, shown first in the report)<textarea id="sm" style="min-height:110px">${esc(V.summary)}</textarea></label>
   <h2>Report</h2>${live().some((n, i) => n.n !== i + 1) ? `<div class="box"><p>The note numbers skip some, because notes were merged or deleted.</p><button class="b" data-a="renumber">Renumber 1 to ${live().length}</button></div>` : ''}<button class="b w" data-a="report" ${g || !live().length ? 'disabled' : ''}>Preview the report</button>${g ? '<p class="m" style="margin-top:8px">Answer the questions above first.</p>' : live().length ? '' : '<p class="m" style="margin-top:8px">Add a note first.</p>'}
   <label class="ck" style="margin-top:8px"><input type="checkbox" id="fin" ${V.final ? 'checked' : ''} ${g || !live().length ? 'disabled' : ''}>Report is ready: save the PDF to Drive</label>
@@ -367,7 +372,7 @@ async function wipe(v) { await delMedia((await mediaOf(v.id)).map(m => m.id)); a
 const LETTER = { M: 'Mechanical', E: 'Electrical', P: 'Plumbing', F: 'Fire', O: 'Other' };
 function fileName(m) { const n = V.notes.find(x => x.id === m.note), ext = (m.name.match(/\.(\w{2,5})$/) || [])[1] || (m.kind === 'video' ? 'mov' : 'jpg'); const p = n && pinsOf(n).length > 1 && pinFor(n, m.id), own = p ? n.media.filter(i => (pinFor(n, i) || {}).id === p.id) : n ? n.media : []; return `${n ? String(n.n).padStart(2, '0') + (p ? p.label.replace(/^\d+/, '') : '') + ' ' + LETTER[n.d] + ' ' + (own.indexOf(m.id) + 1) : 'Unsorted ' + new Date(m.at - new Date(m.at).getTimezoneOffset() * 6e4).toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.') + ' ' + m.id.slice(-4)}.${ext.toLowerCase()}`; }
 const b64 = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => bad(new Error('A file on this phone could not be read')); r.readAsDataURL(b); });
-const facts = v => JSON.stringify([v.project, v.by, v.date, v.present, v.scope, v.empty, v.summary, v.plans, Object.keys(v.out).sort(), v.notes.filter(full)]);
+const facts = v => JSON.stringify([v.project, v.by, v.date, v.present, v.scope, v.empty, v.summary, v.plans, Object.keys(v.out).sort(), v.notes.filter(full), ...(v.pano === 'yes' ? [tour(v)] : [])]);
 async function digest(s) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))), b => b.toString(16).padStart(2, '0')).join('').slice(0, 24); }
 function progress(t, part) { if ($('upt')) { $('upt').textContent = t; $('upf').style.width = Math.round(100 * part) + '%'; } }
 async function upload() {
@@ -423,6 +428,14 @@ async function upload() {
     }
     progress('Saving the notes…', 1);
     for (const p of v.plans) { const S = v.spots.filter(s => s.plan === p.id); if (!S.length) continue; const b = await spotMap(p, S), k = 'map-' + p.id.toLowerCase() + '-' + await digest(JSON.stringify(S)); if ((v.maps || []).includes(k)) continue; await once('media', k, '360 locations - ' + p.name + '.jpg', b); (v.maps = v.maps || []).push(k); }
+    // A Windows shortcut to the 360 photos, beside the pictures. If the link changes, the earlier one is marked as old.
+    const link = tour(v), way = link ? 'tour-' + (await digest(link)).toLowerCase().slice(0, 40) : '', was = v.shortcut;
+    if ((was ? was.key + was.name : '') !== (way ? way + tourName(v) : '')) {
+      progress('Adding the 360 link…', 1); const named = (key, name) => steady(() => server('rename', { visit, items: [{ key, name }] }));
+      if (was && was.key !== way) await named(was.key, 'OLD LINK ' + was.name);
+      if (way) { await once('media', way, tourName(v), new Blob(['[InternetShortcut]\r\nURL=' + link + '\r\n'], { type: 'application/x-ms-shortcut' })); await named(way, tourName(v)); }
+      v.shortcut = way ? { key: way, name: tourName(v) } : null; await put('visits', v);
+    }
     if (v.final && !gaps().length && live().length) {
       const h = await digest(facts(v));
       if (!v.report || v.report.hash !== h) {
@@ -537,6 +550,7 @@ const acts = {
   openpin() { go({ v: 'note' }); }, async inout(d) { stash(); if (V.out[d.id]) delete V.out[d.id]; else V.out[d.id] = true; await save(true); $('full').hidden = true; $('full').innerHTML = ''; draw(); },
   close() { $('full').hidden = true; $('full').innerHTML = ''; shared = null; },
   async share() { if (navigator.canShare && navigator.canShare({ files: [shared] })) { try { await navigator.share({ files: [shared] }); } catch (e) { if (e.name !== 'AbortError') fail('Sharing did not open. Try once more.'); } } else { const a = document.createElement('a'); a.href = URL.createObjectURL(shared); a.download = shared.name; a.click(); } },
+  pano(d) { V.summary = $('sm').value; V.pano = d.k; save(); return finishPage(); },
   empty(d) { V.summary = $('sm').value; V.empty[d.d] = d.k; save(); return finishPage(); }, report() { V.summary = $('sm').value; return preview(); },
   upload() { V.summary = $('sm').value; if (V.final && gaps().length) V.final = false; return upload(); }, stop() { up.stop = true; up.wake(); progress('Pausing…', up.part || 0); },
   async wipe() { const m = await mediaOf(V.id), safe = V.synced === V.changed && !waiting(m).length; if (up) return say('An upload is running. Pause it first.'); if (!confirm(safe ? 'Everything is in Drive. Remove this visit from this phone?' : 'NOT EVERYTHING IS IN DRIVE. Removing this visit deletes the notes and photos that have not been uploaded. Remove it anyway?')) return; const gone = V; await wipe(V); V = null; ping(gone); go({ v: 'home' }); say('Removed from this phone'); },
@@ -566,6 +580,7 @@ document.addEventListener('change', async e => {
     if (i.id === 'snap' && i.files.length) await addMedia(note, [...i.files], true);
     else if (i.id === 'pick' && i.files.length) await addMedia(view.v === 'note' ? note : null, [...i.files]);
     else if (i.id === 'pickplan' && i.files.length) await addPlans([...i.files]);
+    else if (i.id === 'tour') { const u = webLink(i.value); if (u === null) return say('That does not look like a web link. Copy it again and paste it here.', 6000); V.summary = $('sm').value; V.pano = 'yes'; V.tour = u; await save(true); await finishPage(); if (u) say('Link saved. Upload to add it to Drive.'); }
     else if (i.id === 'fin') { V.final = i.checked; save(); }
     else if (i.dataset.na) { if (i.checked) V.na[i.dataset.na] = true; else delete V.na[i.dataset.na]; save(); }
     else if (i.id === 'ps') {

@@ -33,8 +33,8 @@ async function makeReport(v, media, rev, made) {
   doc.addImage(K.logo, 'PNG', L, 42, 146, 79, 'logo', 'FAST'); y = 146;
   text('SITE VISIT REPORT', 10, 'bold', RCI.forest, L, 0, 2); text(TYPES[v.type], 28, 'bold', RCI.forest, L, 0, 0); text(v.project.name, 15, 'normal', RCI.mut, L, 0, 6);
   doc.setFillColor(RCI.leaf); doc.rect(L, y, 48, 3, 'F'); y += 20;
-  const facts = [['Visit date', nice(v.date)], ['Prepared by', v.by], ['Revision', issue], ['Covers', v.scope.slice().sort((a, b) => 'MEPFO'.indexOf(a) - 'MEPFO'.indexOf(b)).map(d => DISC[d]).join(', ')]]; if (v.present) facts.push(['Present', v.present]);
-  facts.forEach(([k, t]) => { const y0 = y; style(10.5); const n = doc.splitTextToSize(clean(t), W - 2 * L - 100).length; room(n * 14.7 + 9); doc.setDrawColor(RCI.line); doc.setLineWidth(.6); doc.line(L, y, W - L, y); style(10.5, 'semi', RCI.mut); doc.text(k, L, y + 15); y += 4; text(t, 10.5, 'normal', RCI.ink, L + 100, 0, 5); });
+  const facts = [['Visit date', nice(v.date)], ['Prepared by', v.by], ['Revision', issue], ['Covers', v.scope.slice().sort((a, b) => 'MEPFO'.indexOf(a) - 'MEPFO'.indexOf(b)).map(d => DISC[d]).join(', ')]]; if (v.present) facts.push(['Present', v.present]); if (pano(v) === 'yes') facts.push(['360 photos', tour(v) || 'Link to follow']);
+  facts.forEach(([k, t]) => { const y0 = y; style(10.5); const n = doc.splitTextToSize(clean(t), W - 2 * L - 100).length; room(n * 14.7 + 9); doc.setDrawColor(RCI.line); doc.setLineWidth(.6); doc.line(L, y, W - L, y); style(10.5, 'semi', RCI.mut); doc.text(k, L, y + 15); y += 4; const at = y; text(t, 10.5, k === '360 photos' && tour(v) ? 'semi' : 'normal', k === '360 photos' && tour(v) ? RCI.forest : RCI.ink, L + 100, 0, 5); if (k === '360 photos' && tour(v)) doc.link(L + 100, at, W - 2 * L - 100, y - at, { url: tour(v) }); });
   doc.setDrawColor(RCI.line); doc.line(L, y, W - L, y); y += 16;
   if (v.summary.trim()) { head('Summary'); text(v.summary, 11, 'normal', RCI.ink, L, 0, 8); }
   const act = N.filter(n => n.act);
